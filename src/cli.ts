@@ -90,7 +90,7 @@ program.command('find').description('Search Monid for people (saved even without
     const target = +o.target;
     let offset = loadSearchOffset();
     let calls = 0, returned = 0, saved = 0, lookups = 0, found = 0, trusted = 0;
-    while (calls < +o.maxSearchCalls && lookups < +o.maxEmailLookups && (target === 0 ? calls === 0 : trusted < target)) {
+    while (calls < +o.maxSearchCalls && (+o.maxEmailLookups === 0 || lookups < +o.maxEmailLookups) && (target === 0 ? calls === 0 : trusted < target)) {
       const chunk = target === 0 ? +o.maxSearchCalls : Math.min(2, +o.maxSearchCalls - calls);
       const plan = planSearches(segs, regions, chunk, offset);
       if (!plan.length) break;
@@ -102,7 +102,7 @@ program.command('find').description('Search Monid for people (saved even without
       calls += plan.length;
       returned += r.returned;
       saved += upsertLeads(r.leads).added;
-      const e = await enrichStored(m, +o.maxEmailLookups - lookups);
+      const e = +o.maxEmailLookups === 0 ? { lookups: 0, found: 0, trusted: 0 } : await enrichStored(m, +o.maxEmailLookups - lookups);
       lookups += e.lookups; found += e.found; trusted += e.trusted;
       if (e.lookups === 0 && r.leads.length === 0) break;
     }
