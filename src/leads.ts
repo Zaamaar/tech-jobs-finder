@@ -1,0 +1,90 @@
+import { leadId } from './store.js';
+import type { Lead, Segment } from './types.js';
+
+type Raw = Record<string, any>;
+
+const pick = (o: Raw, keys: string[]): string => {
+  for (const k of keys) {
+    const v = o?.[k];
+    if (typeof v === 'string' && v.trim()) return v.trim();
+    if (v && typeof v === 'object' && typeof v.name === 'string' && v.name.trim()) return v.name.trim();
+  }
+  return '';
+};
+
+export function classifySegment(title: string): Segment {
+  if (/recruit|talent|\bhr\b|human resources|people (ops|partner|operations)|sourcer/i.test(title)) return 'recruiter';
+  if (/cloud|devops|\bsre\b|reliability|platform|infrastructure|engineering manager|head of engineering|\bcto\b/i.test(title)) return 'cloud-devops';
+  return 'it-support';
+}
+
+export function cleanFirstName(name: string): string {
+  const parts = name
+    .replace(/\b(dr|mr|mrs|ms|prof)\.?\s+/gi, '')
+    .trim()
+    .split(/\s+/);
+  const f = parts[0] ?? '';
+  if (!/^[\p{L}'’-]{2,}$/u.test(f)) return '';
+  return f.charAt(0).toUpperCase() + f.slice(1);
+}
+
+export function normalizeLead(raw: Raw, hint?: Segment): Lead | null {
+  const first = pick(raw, ['first_name', 'firstName']);
+  const last = pick(raw, ['last_name', 'lastName']);
+  const name = pick(raw, ['name', 'full_name', 'fullName', 'fullname', 'display_name']) || `${first} ${last}`.trim();
+  if (!name) return null;
+  const title = pick(raw, ['title', 'job_title', 'jobTitle', 'headline', 'position', 'occupation']);
+  const company = pick(raw, ['company', 'company_name', 'companyName', 'organization', 'organization_name', 'current_company', 'employer']);
+  const linkedin = pick(raw, ['linkedin', 'linkedin_url', 'linkedinUrl', 'profile_url', 'profileUrl', 'url']);
+  const email = pick(raw, ['email', 'work_email', 'workEmail', 'email_address', 'emailAddress']).toLowerCase() || undefined;
+  const statusRaw = String(raw.email_status ?? raw.emailStatus ?? raw.verified ?? '').toLowerCase();
+  const emailStatus: Lead['emailStatus'] = !email ? undefined : /verif|valid|deliverable|true/.test(statusRaw) ? 'verified' : 'found';
+  const base = {
+    name,
+    firstName: cleanFirstName(first || name),
+    title,
+    company,
+    linkedin: linkedin || undefined,
+    email,
+    emailStatus,
+    location: pick(raw, ['location', 'city', 'country', 'geo']) || undefined,
+    segment: hint ?? classifySegment(title),
+    status: 'new' as const,
+    addedAt: new Date().toISOString(),
+  };
+  return { id: leadId(base), ...base };
+}
+
+/** Minimal RFC4180 CSV parser (quotes, commas, newlines in quotes). */
+export function parseCsv(text: string): Record<string, string>[] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (c === '"') q = false;
+      else cell += c;
+    } else if (c === '"') q = true;
+    else if (c === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell);
+      cell = '';
+      if (row.some((x) => x.trim())) rows.push(row);
+      row = [];
+    } else cell += c;
+  }
+  row.push(cell);
+  if (row.some((x) => x.trim())) rows.push(row);
+  const [head, ...body] = rows;
+  if (!head) return [];
+  const keys = head.map((h) => h.trim());
+  return body.map((r) => Object.fromEntries(keys.map((k, i) => [k, (r[i] ?? '').trim()])));
+}

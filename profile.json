@@ -1,0 +1,54 @@
+{
+  "name": "Ayotomiwa Ayorinde",
+  "location": "Lagos, Nigeria",
+  "intro": "I'm an early-career cloud and IT support engineer based in Lagos, Nigeria.",
+  "intent": "a remote entry-level role in IT support, cloud support or junior DevOps, and I'm open to contract or employer-of-record arrangements",
+  "links": {
+    "github": "https://github.com/Zaamaar",
+    "linkedin": "https://linkedin.com/in/tom-ayorinde-5a1b20378"
+  },
+  "skills": [
+    "AWS",
+    "Linux",
+    "Docker",
+    "Terraform",
+    "Ansible",
+    "Kubernetes",
+    "Jenkins",
+    "GitHub Actions",
+    "Python",
+    "Bash",
+    "Prometheus",
+    "Grafana",
+    "CloudWatch",
+    "IAM"
+  ],
+  "certs": [
+    "AWS Cloud Practitioner Essentials (training)",
+    "AWS Cloud Bootcamp 2025 (CloudSec Network)",
+    "Oracle Cloud Infrastructure 2025 Certified Architect Associate",
+    "Oracle Cloud Infrastructure 2025 Certified Foundations Associate",
+    "Oracle Cloud Infrastructure 2025 Certified AI Foundations Associate"
+  ],
+  "highlights": [
+    "I tracked down a DNS resolver failure that was blocking AWS CLI access and documented the fix publicly",
+    "I built a Python monitoring tool on Linux that detects abusive traffic, blocks the IPs with iptables and alerts Slack",
+    "I built a CLI that automates Docker deployments with zero-downtime canary releases and pre-flight checks",
+    "I built a self-service Linux sandbox that spins up isolated Docker environments on demand through a REST API",
+    "I provisioned a three-tier AWS VPC in Terraform and put it behind CloudFront and WAF"
+  ],
+  "angles": {
+    "it-support": {
+      "highlight": 0,
+      "ask": "would you be open to a short chat about whether your IT or service desk team hires remotely, or could you point me to the right person?"
+    },
+    "cloud-devops": {
+      "highlight": 2,
+      "ask": "do you know whether your team has junior cloud or DevOps openings suitable for remote contractors, or who I should speak to?"
+    },
+    "recruiter": {
+      "highlight": 1,
+      "ask": "if you have any entry-level IT, cloud support or DevOps openings suitable for remote contractors, I'd be glad to send my CV. If not, a pointer to the right person would be appreciated."
+    }
+  }
+}

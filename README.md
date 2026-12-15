@@ -1,0 +1,77 @@
+# tech-jobs-finder
+
+A terminal tool for a remote job search in IT support, cloud support and junior DevOps.
+It finds hiring managers and recruiters (via [Monid](https://monid.ai)), drafts a **personalized, honest** email for each,
+lets you **review every one**, then sends them **slowly** from your own Gmail.
+
+```
+find  →  draft  →  review  →  send  →  status / mark / follow-ups
+```
+
+Nothing is sent without your explicit `send --yes`. Everything else is reversible.
+
+## Safety rules built in
+- **Dry run by default.** `send` only previews unless you add `--yes`.
+- **Warm-up:** 10/day in week 1, 20/day in week 2, then `DAILY_LIMIT` (default 30, which matches Monid's free email lookups).
+- **Verified emails only** (`REQUIRE_VERIFIED=true`). Unverified addresses are skipped.
+- Mon to Fri, inside `SEND_WINDOW`, random 90 to 240 s gaps, max 2 emails per company domain per day.
+- **Draft checks:** every email must state it is remote, include an opt-out line, and may not mention a tool, cert or link that is not in `profile.json`. Failing LLM drafts fall back to a template.
+- Do-not-contact list (`mark <email> dnc`). Bounces are added automatically.
+- Stops on any SMTP error instead of retrying.
+- Monid: capped lookups per run, prints your wallet balance before and after, stops on `402`.
+
+## Setup (one time)
+
+```bash
+git clone https://github.com/Zaamaar/tech-jobs-finder && cd tech-jobs-finder
+npm install            # needs Node 22+
+npm run outreach -- init
+```
+
+### 1. Your facts: `profile.json`
+Already filled from your CV. Add `"cv": "https://..."` under `links` (a public link to your CV; do not attach files to cold emails). Never add a skill or cert you do not have: the drafter and checker only trust this file.
+
+### 2. Monid key (contacts)
+1. Sign up at <https://app.monid.ai> and create a key at <https://app.monid.ai/access/api-keys> (shown once).
+2. Put it in `.env` as `MONID_API_KEY=monid_live_...`. Do not add a card or wallet top-up; stay on the free tier.
+3. **Pin the endpoints** (Monid picks providers at runtime, so you tell the tool which ones to use):
+   ```bash
+   npm run outreach -- probe linkedin people search
+   npm run outreach -- probe inspect <provider> <endpoint>     # shows input fields + price
+   npm run outreach -- probe find work email
+   ```
+   Choose the endpoints priced `$0.00` (the "free" ones), then fill `provider`, `endpoint` and `input` in `monid.config.json`.
+
+### 3. Free AI key (drafting)
+1. Go to <https://aistudio.google.com/apikey> and create a key with your Google account.
+2. `.env`: `LLM_PROVIDER=gemini` and `GEMINI_API_KEY=...`. (No key? Use `LLM_PROVIDER=none` or `draft --template`.)
+3. Free-tier limits and model names change; if you see a model error, update `GEMINI_MODEL`.
+
+### 4. Gmail app password (sending)
+1. Turn on 2-Step Verification: <https://myaccount.google.com/security>.
+2. Create an app password at <https://myaccount.google.com/apppasswords> (name it "tech-jobs-finder").
+3. `.env`: `GMAIL_USER=you@gmail.com` and `GMAIL_APP_PASSWORD=` the 16-character code.
+4. `.env` is git-ignored. Never paste these keys into chat or commit them.
+
+Check everything: `npm run outreach -- doctor`
+
+## Daily routine (about 10 minutes)
+```bash
+npm run outreach -- find --segment all            # contacts (free-tier capped)
+npm run outreach -- draft                         # personalized drafts
+npm run outreach -- review                        # approve / edit / reject each one
+npm run outreach -- send                          # dry run: see what would go out
+npm run outreach -- send --yes                    # really send (slowly; leave the terminal open)
+npm run outreach -- status
+```
+Replies: `mark person@company.com replied`. Opt-outs: `mark person@company.com dnc`.
+After 7 days: `draft --followups`, review, `send --yes` (one follow-up per person, never more).
+
+## Other inputs
+`npm run outreach -- import contacts.csv` (columns: name, title, company, email, linkedin, location). CSV emails count as "found", so set `REQUIRE_VERIFIED=false` only if you verified them yourself.
+
+## Tests
+`npm test` (16 tests cover validation, warm-up limits, the send window, dedupe, and the send guards with a mocked mailer).
+
+## Responsible use
+Send one-to-one, honest, relevant emails, and respect opt-outs. Monid's terms prohibit spam and make you responsible for privacy and marketing-law compliance. Do not email people with no plausible link to hiring for these roles.

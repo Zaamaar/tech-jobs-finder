@@ -1,0 +1,13 @@
+{
+  "_help": "Copy to monid.config.json. Fill provider/endpoint after running: npm run outreach -- probe \"linkedin people search\"  and  probe --inspect <provider> <endpoint>. input values may use {{query}} {{title}} {{location}} {{limit}} {{name}} {{company}} {{linkedin}}.",
+  "people": {
+    "provider": "",
+    "endpoint": "",
+    "input": { "query": "{{query}}", "location": "{{location}}", "limit": "{{limit}}" }
+  },
+  "email": {
+    "provider": "",
+    "endpoint": "",
+    "input": { "name": "{{name}}", "company": "{{company}}", "linkedin_url": "{{linkedin}}" }
+  }
+}
