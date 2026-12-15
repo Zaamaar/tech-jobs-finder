@@ -17,6 +17,12 @@ const program = new Command().name('outreach').description('Find contacts, draft
 const say = (s = '') => console.log(s);
 const SEGMENTS: Segment[] = ['it-support', 'cloud-devops', 'recruiter'];
 
+function saveDebug(file: string, data: unknown) {
+  const dir = path.join(settings.dataDir, 'debug');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.appendFileSync(path.join(dir, file), JSON.stringify(data) + '\n');
+}
+
 program.command('init').description('Create .env and monid.config.json from the examples').action(() => {
   for (const [from, to] of [['.env.example', '.env'], ['monid.config.example.json', 'monid.config.json']]) {
     const dst = path.join(ROOT, to);
@@ -83,12 +89,15 @@ program.command('find').description('Search Monid for people, then look up email
       if (l.email || lookups >= +o.maxEmailLookups) continue;
       lookups++;
       try {
-        const res = await m.run(cfg.email.provider, cfg.email.endpoint, fillTemplate(cfg.email.input, { name: l.name, company: l.company, linkedin: l.linkedin ?? '' }));
-        const { email, verified } = findEmail(res);
+        const tpl = l.linkedin ? cfg.email.input : (cfg.email as { inputByName?: Record<string, unknown> }).inputByName ?? cfg.email.input;
+        const input = Object.fromEntries(Object.entries(fillTemplate(tpl, { name: l.name, company: l.company, linkedin: l.linkedin ?? '' }) as Record<string, unknown>).filter(([, v]) => v !== ''));
+        const res = await m.run(cfg.email.provider, cfg.email.endpoint, input);
+        saveDebug('email-lookups.jsonl', { lead: l.id, output: res?.output ?? null });
+        const { email, verified } = findEmail(res?.output ?? res);
         if (email) { l.email = email.toLowerCase(); l.emailStatus = verified ? 'verified' : 'found'; }
       } catch (e) {
         say(`email lookup failed for ${l.name}: ${(e as Error).message}`);
-        if (e instanceof MonidError && e.status === 402) break;
+        if (e instanceof MonidError && (e.status === 402 || e.status === 429)) { say('Stopping email lookups for this run.'); break; }
       }
     }
     const withEmail = found.filter((l) => l.email);

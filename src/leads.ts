@@ -34,7 +34,7 @@ export function normalizeLead(raw: Raw, hint?: Segment): Lead | null {
   const name = pick(raw, ['name', 'full_name', 'fullName', 'fullname', 'display_name']) || `${first} ${last}`.trim();
   if (!name) return null;
   const title = pick(raw, ['title', 'job_title', 'jobTitle', 'headline', 'position', 'occupation']);
-  const company = pick(raw, ['company', 'company_name', 'companyName', 'organization', 'organization_name', 'current_company', 'employer']);
+  const company = pick(raw, ['company', 'company_name', 'companyName', 'organization', 'organization_name', 'current_company', 'employer', 'job_company_name']);
   const linkedin = pick(raw, ['linkedin', 'linkedin_url', 'linkedinUrl', 'profile_url', 'profileUrl', 'url']);
   const email = pick(raw, ['email', 'work_email', 'workEmail', 'email_address', 'emailAddress']).toLowerCase() || undefined;
   const statusRaw = String(raw.email_status ?? raw.emailStatus ?? raw.verified ?? '').toLowerCase();
@@ -47,7 +47,7 @@ export function normalizeLead(raw: Raw, hint?: Segment): Lead | null {
     linkedin: linkedin || undefined,
     email,
     emailStatus,
-    location: pick(raw, ['location', 'city', 'country', 'geo']) || undefined,
+    location: pick(raw, ['location', 'location_name', 'city', 'country', 'geo']) || undefined,
     segment: hint ?? classifySegment(title),
     status: 'new' as const,
     addedAt: new Date().toISOString(),

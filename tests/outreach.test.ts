@@ -14,7 +14,7 @@ const { normalizeLead, parseCsv, classifySegment } = await import('../src/leads.
 const { templateDraft, followUpDraft, validateDraft, draftLead, OPT_OUT } = await import('../src/draft.js');
 const { dailyAllowance, inSendWindow, runSend } = await import('../src/send.js');
 const { upsertLeads, loadLeads, saveLeads, addSuppression } = await import('../src/store.js');
-const { fillTemplate, extractItems, findEmail } = await import('../src/monid.js');
+const { fillTemplate, extractItems, findEmail, assertProviderOk } = await import('../src/monid.js');
 const profile = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../profile.json'), 'utf8'));
 
 const mk = (o: Record<string, unknown> = {}) =>
@@ -51,6 +51,17 @@ describe('monid helpers', () => {
     expect(extractItems({ output: { items: [{ a: 1 }] } })).toHaveLength(1);
     expect(findEmail({ result: { work_email: 'a@b.co', email_status: 'verified' } })).toEqual({ email: 'a@b.co', verified: true });
     expect(findEmail({ nothing: 1 })).toEqual({ email: undefined, verified: false });
+  });
+});
+
+describe('provider errors', () => {
+  it('surfaces a provider rate limit instead of treating it as "no email"', () => {
+    expect(() => assertProviderOk({ status: 'COMPLETED', providerResponse: { httpStatus: 429, error: { retryAfterSeconds: 49002 } } })).toThrow(/Rate limited.*14h/);
+    expect(() => assertProviderOk({ providerResponse: { httpStatus: 200 } })).not.toThrow();
+  });
+  it('marks only "valid" emails verified, not catch-all', () => {
+    expect(findEmail({ emails: [{ email: 'a@b.co', status: 'valid' }] })).toEqual({ email: 'a@b.co', verified: true });
+    expect(findEmail({ emails: [{ email: 'a@b.co', status: 'catch-all' }] })).toEqual({ email: 'a@b.co', verified: false });
   });
 });
 

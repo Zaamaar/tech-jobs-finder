@@ -9,6 +9,17 @@ const FAIL = new Set(['FAILED', 'ERROR', 'TIMED_OUT', 'STOPPED', 'CANCELLED', 'C
 
 type Json = any; // Monid response shapes vary per endpoint; we normalise defensively.
 
+/** The run itself can be COMPLETED while the provider behind it refused (e.g. 429 rate limit). Surface that. */
+export function assertProviderOk(body: Json): void {
+  const pr = body?.providerResponse;
+  const code = Number(pr?.httpStatus ?? 0);
+  if (code >= 400) {
+    const wait = pr?.error?.retryAfterSeconds;
+    const hint = code === 429 && wait ? ` Rate limited: try again in about ${Math.ceil(wait / 3600)}h.` : '';
+    throw new MonidError(code, `provider returned HTTP ${code}.${hint}`);
+  }
+}
+
 export class Monid {
   constructor(
     private key: string,
@@ -44,12 +55,20 @@ export class Monid {
   async run(provider: string, endpoint: string, input: unknown): Promise<Json> {
     const r = await this.call('POST', '/v1/run', { provider, endpoint, input });
     const id = r.body?.runId ?? r.body?.id;
-    if (r.status !== 202 || !id) return r.body;
+    const st0 = String(r.body?.status ?? '').toUpperCase();
+    if (!id || OK.has(st0) || FAIL.has(st0)) {
+      if (FAIL.has(st0)) throw new MonidError(502, `Run ${id} ended with status ${st0}`);
+      assertProviderOk(r.body);
+      return r.body;
+    }
     for (let i = 0; i < 60; i++) {
       await new Promise((res) => setTimeout(res, 2000));
       const s = (await this.call('GET', `/v1/runs/${id}`)).body;
       const st = String(s?.status ?? '').toUpperCase();
-      if (OK.has(st)) return s;
+      if (OK.has(st)) {
+        assertProviderOk(s);
+        return s;
+      }
       if (FAIL.has(st)) throw new MonidError(502, `Run ${id} ended with status ${st}`);
     }
     throw new MonidError(408, `Run ${id} still not finished after 120s`);
@@ -93,17 +112,22 @@ export function extractItems(body: Json): Json[] {
 
 /** Find an email (and a verified hint) anywhere in a result object. */
 export function findEmail(obj: Json): { email?: string; verified: boolean } {
+  const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   let email: string | undefined;
   let verified = false;
   const walk = (o: Json, depth: number) => {
-    if (!o || typeof o !== 'object' || depth > 4) return;
-    for (const [k, v] of Object.entries(o)) {
-      if (typeof v === 'string' && /email/i.test(k) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) && !email) email = v.trim();
-      if (/verif|valid|deliverab|status/i.test(k) && !/email_?address/i.test(k)) {
-        if (v === true || (typeof v === 'string' && /^(verified|valid|deliverable)$/i.test(v))) verified = true;
-      }
-      if (v && typeof v === 'object') walk(v, depth + 1);
+    if (!o || typeof o !== 'object' || depth > 5) return;
+    const entries = Object.entries(o);
+    // an object with an address and a sibling check result, e.g. {email, status: "valid"}
+    const addr = entries.find(([k, v]) => typeof v === 'string' && EMAIL.test(v) && /email|address/i.test(k))?.[1] as string | undefined;
+    if (addr && (!email || addr === email)) {
+      email = addr.trim();
+      const check = entries.find(([k, v]) => /status|check|verif|valid|deliver|result/i.test(k) && (typeof v === 'string' || typeof v === 'boolean'));
+      if (check && (check[1] === true || /^(valid|verified|deliverable)$/i.test(String(check[1])))) verified = true;
+    } else if (!email) {
+      for (const [, v] of entries) if (typeof v === 'string' && EMAIL.test(v)) { email = v.trim(); break; }
     }
+    for (const [, v] of entries) if (v && typeof v === 'object') walk(v, depth + 1);
   };
   walk(obj, 0);
   return { email, verified: email ? verified : false };

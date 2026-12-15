@@ -1,13 +1,22 @@
 {
-  "_help": "Copy to monid.config.json. Fill provider/endpoint after running: npm run outreach -- probe \"linkedin people search\"  and  probe --inspect <provider> <endpoint>. input values may use {{query}} {{title}} {{location}} {{limit}} {{name}} {{company}} {{linkedin}}.",
+  "_help": "Verified with Monid discover/inspect. outbound.dev people search ~$0.001/person; email lookup $0.02 only when found (nothing found = free).",
   "people": {
-    "provider": "",
-    "endpoint": "",
-    "input": { "query": "{{query}}", "location": "{{location}}", "limit": "{{limit}}" }
+    "provider": "outbound.dev",
+    "endpoint": "/people/search",
+    "input": {
+      "query": "{{query}}",
+      "limit": "{{limit}}"
+    }
   },
   "email": {
-    "provider": "",
-    "endpoint": "",
-    "input": { "name": "{{name}}", "company": "{{company}}", "linkedin_url": "{{linkedin}}" }
+    "provider": "outbound.dev",
+    "endpoint": "/people/enrich/email",
+    "input": {
+      "linkedinUrl": "{{linkedin}}"
+    },
+    "inputByName": {
+      "fullName": "{{name}}",
+      "companyName": "{{company}}"
+    }
   }
 }

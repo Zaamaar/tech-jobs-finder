@@ -35,13 +35,14 @@ Already filled from your CV. Add `"cv": "https://..."` under `links` (e.g. a pag
 ### 2. Monid key (contacts)
 1. Sign up at <https://app.monid.ai> and create a key at <https://app.monid.ai/access/api-keys> (shown once).
 2. Put it in `.env` as `MONID_API_KEY=monid_live_...`. Do not add a card or wallet top-up; stay on the free tier.
-3. **Pin the endpoints** (Monid picks providers at runtime, so you tell the tool which ones to use):
+3. **Endpoints are pre-pinned** in `monid.config.example.json` (outbound.dev: people search about $0.001 per person; email lookup $0.02 only when an email is found). `init` copies them. To use others, discover them yourself:
    ```bash
    npm run outreach -- probe linkedin people search
    npm run outreach -- probe inspect <provider> <endpoint>     # shows input fields + price
    npm run outreach -- probe find work email
    ```
-   Choose the endpoints priced `$0.00` (the "free" ones), then fill `provider`, `endpoint` and `input` in `monid.config.json`.
+   Then edit `provider`, `endpoint` and `input` in `monid.config.json`. The "Free People API" paths shown on Monid's landing page were not available to API keys in testing. Expect to pay a few cents; the free $1 credit covers roughly 50 emails.
+4. If email lookups report a 429 rate limit, wait; the tool stops and does not charge for it.
 
 ### 3. Free AI key (drafting)
 1. Go to <https://aistudio.google.com/apikey> and create a key with your Google account.
