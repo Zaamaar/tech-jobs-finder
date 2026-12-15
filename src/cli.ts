@@ -5,7 +5,8 @@ import readline from 'node:readline/promises';
 import { spawnSync } from 'node:child_process';
 import { Command } from 'commander';
 import { ROOT, loadMonidConfig, loadProfile, settings } from './config.js';
-import { Monid, MonidError, extractItems, fillTemplate, findEmail } from './monid.js';
+import { Monid } from './monid.js';
+import { emailProviders, lookupEmails, searchPeople } from './find.js';
 import { normalizeLead, parseCsv } from './leads.js';
 import { draftLead, followUpDraft, validateDraft } from './draft.js';
 import { REGIONS, TITLES } from './queries.js';
@@ -54,57 +55,47 @@ program.command('probe').argument('[query...]', 'what to look for, e.g. "linkedi
   }
 });
 
-program.command('find').description('Search Monid for people, then look up emails')
+async function enrichStored(m: Monid, max: number): Promise<void> {
+  const cfg = loadMonidConfig();
+  const providers = emailProviders(cfg);
+  if (!providers.length) throw new Error('monid.config.json has no email provider (copy monid.config.example.json).');
+  const leads = loadLeads();
+  const need = leads.filter((l) => !l.email).length;
+  if (!need) { say('Every saved lead already has an email.'); return; }
+  const { lookups, found } = await lookupEmails(leads, providers, max, (p, e, i) => m.run(p, e, i), say);
+  saveLeads(leads);
+  say(`\nEmail lookups: ${lookups} leads tried, ${found} emails found (${need - found} saved leads still have none).`);
+}
+
+const balanceLine = async (m: Monid) => JSON.stringify((await m.balance().catch(() => ({})))?.balance ?? {});
+
+program.command('find').description('Search Monid for people (saved even without email), then look up emails')
   .option('-s, --segment <segment>', 'it-support | cloud-devops | recruiter | all', 'all')
   .option('-r, --region <region...>', 'regions in priority order (default: built-in list)')
-  .option('--per-search <n>', 'people per search call', '10')
+  .option('--per-search <n>', 'people per search call (about $0.001 each)', '10')
   .option('--max-search-calls <n>', 'cap on people-search calls this run', '6')
-  .option('--max-email-lookups <n>', 'cap on email lookups this run (free tier ≈ 30/day)', '30')
+  .option('--max-email-lookups <n>', 'cap on leads to look up emails for this run', '15')
   .action(async (o) => {
     const cfg = loadMonidConfig();
-    for (const k of ['people', 'email'] as const) if (!cfg[k].provider || !cfg[k].endpoint) throw new Error(`monid.config.json: "${k}" provider/endpoint not set (README: "Pin the Monid endpoints")`);
+    if (!cfg.people.provider || !cfg.people.endpoint) throw new Error('monid.config.json: "people" provider/endpoint not set');
     const m = new Monid(settings.monidKey);
-    const before = await m.balance().catch(() => undefined);
+    say(`Monid balance before: ${await balanceLine(m)}`);
     const segs: Segment[] = o.segment === 'all' ? SEGMENTS : [o.segment];
     const regions: string[] = o.region ?? REGIONS;
-    const found: Lead[] = [];
-    let searches = 0;
-    outer: for (const region of regions) for (const seg of segs) for (const title of TITLES[seg].slice(0, 2)) {
-      if (searches >= +o.maxSearchCalls) break outer;
-      searches++;
-      const vars = { query: `${title} ${region}`, title, location: region, limit: +o.perSearch };
-      try {
-        const res = await m.run(cfg.people.provider, cfg.people.endpoint, fillTemplate(cfg.people.input, vars));
-        const leads = extractItems(res).map((r) => normalizeLead(r, seg)).filter((l): l is Lead => !!l && !!l.company);
-        for (const l of leads) l.location ??= region;
-        say(`search ${searches}: "${vars.query}" → ${leads.length} people`);
-        found.push(...leads);
-      } catch (e) {
-        say(`search failed: ${(e as Error).message}`);
-        if (e instanceof MonidError && e.status === 402) break outer;
-      }
-    }
-    let lookups = 0;
-    for (const l of found) {
-      if (l.email || lookups >= +o.maxEmailLookups) continue;
-      lookups++;
-      try {
-        const tpl = l.linkedin ? cfg.email.input : (cfg.email as { inputByName?: Record<string, unknown> }).inputByName ?? cfg.email.input;
-        const input = Object.fromEntries(Object.entries(fillTemplate(tpl, { name: l.name, company: l.company, linkedin: l.linkedin ?? '' }) as Record<string, unknown>).filter(([, v]) => v !== ''));
-        const res = await m.run(cfg.email.provider, cfg.email.endpoint, input);
-        saveDebug('email-lookups.jsonl', { lead: l.id, output: res?.output ?? null });
-        const { email, verified } = findEmail(res?.output ?? res);
-        if (email) { l.email = email.toLowerCase(); l.emailStatus = verified ? 'verified' : 'found'; }
-      } catch (e) {
-        say(`email lookup failed for ${l.name}: ${(e as Error).message}`);
-        if (e instanceof MonidError && (e.status === 402 || e.status === 429)) { say('Stopping email lookups for this run.'); break; }
-      }
-    }
-    const withEmail = found.filter((l) => l.email);
-    const { added, skipped } = upsertLeads(withEmail);
-    say(`\n${found.length} people found, ${withEmail.length} with emails (${withEmail.filter((l) => l.emailStatus === 'verified').length} verified). Saved ${added} new, ${skipped} duplicates/suppressed.`);
-    const after = await m.balance().catch(() => undefined);
-    if (before && after) say(`Monid balance before: ${JSON.stringify(before)}  after: ${JSON.stringify(after)}`);
+    const people = await searchPeople(cfg.people, segs, regions, { maxCalls: +o.maxSearchCalls, perSearch: +o.perSearch, industryFilter: settings.industryFilter }, (p, e, i) => m.run(p, e, i), say);
+    const { added, skipped } = upsertLeads(people);
+    say(`\n${people.length} people found. Saved ${added} new leads, ${skipped} already known.`);
+    await enrichStored(m, +o.maxEmailLookups);
+    say(`Monid balance after: ${await balanceLine(m)}`);
+  });
+
+program.command('enrich').description('Look up emails for saved leads that have none (no new searching)')
+  .option('--max-email-lookups <n>', 'cap on leads to look up this run', '15')
+  .action(async (o) => {
+    const m = new Monid(settings.monidKey);
+    say(`Monid balance before: ${await balanceLine(m)}`);
+    await enrichStored(m, +o.maxEmailLookups);
+    say(`Monid balance after: ${await balanceLine(m)}`);
   });
 
 program.command('import <csv>').description('Import contacts from CSV (columns: name,title,company,email,linkedin,location; extras ignored)').action((csv: string) => {
@@ -187,7 +178,7 @@ program.command('status').description('Pipeline overview and today\'s allowance'
   const now = new Date();
   const today = localDateKey(now, settings.sendTimezone);
   const sentToday = log.sends.filter((x) => localDateKey(new Date(x.at), settings.sendTimezone) === today).length;
-  say(`Leads: ${leads.length}  ${JSON.stringify(counts)}`);
+  say(`Leads: ${leads.length}  ${JSON.stringify(counts)}  (${leads.filter((l) => !l.email).length} still without email: npm run outreach -- enrich)`);
   say(`Today: ${sentToday} sent of ${dailyAllowance(log.firstSendAt, now, settings.dailyLimit)} allowed. Window open now: ${inSendWindow(now, settings.sendWindow, settings.sendTimezone)}`);
   const due = leads.filter((l) => l.status === 'sent' && followUpDue(l, now)).length;
   if (due) say(`${due} follow-ups due: npm run outreach -- draft --followups`);

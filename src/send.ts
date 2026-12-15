@@ -1,6 +1,7 @@
 import nodemailer from 'nodemailer';
 import { settings } from './config.js';
 import { validateDraft } from './draft.js';
+import { emailTrusted } from './leads.js';
 import { isSuppressed, loadLeads, loadSendLog, loadSuppression, saveLeads, saveSendLog } from './store.js';
 import type { Lead, Profile } from './types.js';
 
@@ -99,7 +100,7 @@ export async function runSend(profile: Profile, opts: SendOptions): Promise<Send
     const skip = (reason: string) => summary.skipped.push({ id: lead.id, email: lead.email, reason });
     if (!draft || !lead.email) { skip('no draft or no email'); continue; }
     if (isSuppressed(lead.email, suppression)) { skip('on do-not-contact list'); continue; }
-    if (settings.requireVerified && lead.emailStatus !== 'verified') { skip('email not marked verified'); continue; }
+    if (settings.requireVerified && !emailTrusted(lead, settings.minEmailScore)) { skip(`email not verified and provider score below ${settings.minEmailScore}`); continue; }
     const issues = validateDraft(draft, lead, profile, isFollowUp ? 'followup' : 'first');
     if (issues.length) { skip('draft failed checks: ' + issues.join('; ')); continue; }
     const dom = domainOf(lead.email);

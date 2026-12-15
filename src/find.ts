@@ -1,0 +1,107 @@
+import { MonidError, extractItems, fillTemplate, findEmail } from './monid.js';
+import { isTechIndustry, normalizeLead } from './leads.js';
+import { TITLES } from './queries.js';
+import type { Lead, Segment } from './types.js';
+
+type Json = any;
+export type RunFn = (provider: string, endpoint: string, input: unknown) => Promise<Json>;
+
+export interface EmailProviderCfg {
+  name?: string;
+  provider: string;
+  endpoint: string;
+  input: Record<string, unknown>;
+  /** Used when the lead has no LinkedIn URL. */
+  inputByName?: Record<string, unknown>;
+  /** Lead fields this provider needs; the provider is skipped for leads missing them. */
+  needs?: ('linkedin' | 'domain')[];
+}
+export interface MonidCfg {
+  people: { provider: string; endpoint: string; input: Record<string, unknown> };
+  emails?: EmailProviderCfg[];
+  email?: EmailProviderCfg; // older single-provider config
+}
+export const emailProviders = (c: MonidCfg): EmailProviderCfg[] => c.emails ?? (c.email ? [c.email] : []);
+
+/** Spread searches across regions and segments so a small cap is not spent entirely on one country. */
+export function planSearches(segs: Segment[], regions: string[], maxCalls: number): { segment: Segment; region: string; title: string }[] {
+  const plan: { segment: Segment; region: string; title: string }[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; plan.length < maxCalls && i < maxCalls * 30 + 30; i++) {
+    const region = regions[i % regions.length];
+    const segment = segs[i % segs.length];
+    const titles = TITLES[segment];
+    const title = titles[Math.floor(i / regions.length) % titles.length];
+    const key = `${region}|${segment}|${title}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    plan.push({ segment, region, title });
+  }
+  return plan;
+}
+
+const prune = (o: unknown): unknown => {
+  if (Array.isArray(o)) return o.map(prune);
+  if (o && typeof o === 'object') {
+    const entries = Object.entries(o).map(([k, v]) => [k, prune(v)] as const).filter(([, v]) => v !== '' && !(v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 0));
+    return Object.fromEntries(entries);
+  }
+  return o;
+};
+
+export async function searchPeople(cfg: MonidCfg['people'], segs: Segment[], regions: string[], opts: { maxCalls: number; perSearch: number; industryFilter: boolean }, run: RunFn, log: (s: string) => void): Promise<Lead[]> {
+  const found: Lead[] = [];
+  let n = 0;
+  for (const { segment, region, title } of planSearches(segs, regions, opts.maxCalls)) {
+    n++;
+    const vars = { query: `${title} ${region}`, title, location: region, limit: opts.perSearch };
+    try {
+      const res = await run(cfg.provider, cfg.endpoint, prune(fillTemplate(cfg.input, vars)));
+      const all = extractItems(res).map((r) => normalizeLead(r, segment)).filter((l): l is Lead => !!l && !!l.company);
+      const kept = opts.industryFilter ? all.filter((l) => isTechIndustry(l.industry, l.segment)) : all;
+      for (const l of kept) l.location ??= region;
+      log(`search ${n}: "${vars.query}" → ${all.length} people, ${kept.length} at tech/IT companies`);
+      found.push(...kept);
+    } catch (e) {
+      log(`search failed: ${(e as Error).message}`);
+      if (e instanceof MonidError && e.status === 402) break;
+    }
+  }
+  return found;
+}
+
+/** Look up emails for leads that have none. Tries providers in order; a rate-limited provider is skipped for the rest of the run. */
+export async function lookupEmails(leads: Lead[], cfgs: EmailProviderCfg[], max: number, run: RunFn, log: (s: string) => void): Promise<{ lookups: number; found: number }> {
+  const disabled = new Set<number>();
+  let lookups = 0;
+  let found = 0;
+  for (const l of leads) {
+    if (l.email) continue;
+    if (lookups >= max || disabled.size >= cfgs.length) break;
+    lookups++;
+    for (let i = 0; i < cfgs.length; i++) {
+      if (disabled.has(i)) continue;
+      const c = cfgs[i];
+      if (c.needs?.some((n) => (n === 'linkedin' ? !l.linkedin : !l.companyDomain))) continue;
+      const vars = { name: l.name, first: l.firstName, last: l.name.split(/\s+/).slice(1).join(' '), company: l.company, linkedin: l.linkedin ?? '', domain: l.companyDomain ?? '' };
+      const tpl = !l.linkedin && c.inputByName ? c.inputByName : c.input;
+      try {
+        const res = await run(c.provider, c.endpoint, prune(fillTemplate(tpl, vars)));
+        const r = findEmail(res?.output ?? res);
+        if (r.email) {
+          l.email = r.email.toLowerCase();
+          l.emailStatus = r.verified ? 'verified' : 'found';
+          l.emailScore = r.score;
+          found++;
+          break;
+        }
+      } catch (e) {
+        const st = e instanceof MonidError ? e.status : 0;
+        log(`${c.name ?? c.provider}: ${(e as Error).message}`);
+        if (st === 402) return { lookups, found };
+        if (st === 429) disabled.add(i);
+      }
+    }
+  }
+  return { lookups, found };
+}

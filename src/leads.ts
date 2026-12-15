@@ -12,6 +12,17 @@ const pick = (o: Raw, keys: string[]): string => {
   return '';
 };
 
+const TECH_INDUSTRY = /information|software|internet|computer|telecom|technolog|\bit\b|outsourc|managed|cyber|security|cloud|data|saas|fintech|financial tech|network|semiconductor|digital|e-?commerce|online|gaming|electronic/i;
+const STAFFING = /staffing|recruit|human resources/i;
+/** Unknown industry is allowed (we can't tell); known non-tech industries (schools, retail...) are filtered out. */
+export const isTechIndustry = (industry?: string, segment?: Segment): boolean =>
+  !industry || TECH_INDUSTRY.test(industry) || (segment === 'recruiter' && STAFFING.test(industry));
+
+export const emailTrusted = (l: Pick<Lead, 'emailStatus' | 'emailScore'>, minScore: number): boolean =>
+  l.emailStatus === 'verified' || (l.emailScore ?? 0) >= minScore;
+
+const domainOf = (u: string): string => u.replace(/^https?:\/\//i, '').replace(/^www\./i, '').split(/[/?#]/)[0].toLowerCase();
+
 export function classifySegment(title: string): Segment {
   if (/recruit|talent|\bhr\b|human resources|people (ops|partner|operations)|sourcer/i.test(title)) return 'recruiter';
   if (/cloud|devops|\bsre\b|reliability|platform|infrastructure|engineering manager|head of engineering|\bcto\b/i.test(title)) return 'cloud-devops';
@@ -48,6 +59,8 @@ export function normalizeLead(raw: Raw, hint?: Segment): Lead | null {
     email,
     emailStatus,
     location: pick(raw, ['location', 'location_name', 'city', 'country', 'geo']) || undefined,
+    companyDomain: domainOf(pick(raw, ['job_company_website', 'company_website', 'company_domain', 'website', 'domain'])) || undefined,
+    industry: pick(raw, ['job_company_industry', 'company_industry', 'industry']) || undefined,
     segment: hint ?? classifySegment(title),
     status: 'new' as const,
     addedAt: new Date().toISOString(),

@@ -40,6 +40,12 @@ export const settings = {
   get maxPerDomainPerDay() {
     return num(process.env.MAX_PER_DOMAIN_PER_DAY, 2);
   },
+  get minEmailScore() {
+    return num(process.env.MIN_EMAIL_SCORE, 85);
+  },
+  get industryFilter() {
+    return (process.env.INDUSTRY_FILTER ?? 'true').toLowerCase() !== 'false';
+  },
   get requireVerified() {
     return (process.env.REQUIRE_VERIFIED ?? 'true').toLowerCase() !== 'false';
   },
@@ -78,10 +84,7 @@ export function loadProfile(): Profile {
   }
 }
 
-export function loadMonidConfig(): {
-  people: { provider: string; endpoint: string; input: Record<string, unknown> };
-  email: { provider: string; endpoint: string; input: Record<string, unknown> };
-} {
+export function loadMonidConfig(): import('./find.js').MonidCfg {
   const p = path.join(ROOT, 'monid.config.json');
   try {
     return JSON.parse(fs.readFileSync(p, 'utf8'));

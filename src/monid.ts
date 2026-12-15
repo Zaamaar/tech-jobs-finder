@@ -110,25 +110,30 @@ export function extractItems(body: Json): Json[] {
   return [];
 }
 
-/** Find an email (and a verified hint) anywhere in a result object. */
-export function findEmail(obj: Json): { email?: string; verified: boolean } {
+/** Find an email anywhere in a result: verified only if the provider's check says "valid" (accept_all/catch-all/unknown are NOT verified). */
+export function findEmail(obj: Json): { email?: string; verified: boolean; score?: number } {
   const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   let email: string | undefined;
   let verified = false;
+  let score: number | undefined;
+  const isValid = (v: Json) => v === true || /^(valid|verified|deliverable)$/i.test(String(v ?? ''));
   const walk = (o: Json, depth: number) => {
     if (!o || typeof o !== 'object' || depth > 5) return;
     const entries = Object.entries(o);
-    // an object with an address and a sibling check result, e.g. {email, status: "valid"}
     const addr = entries.find(([k, v]) => typeof v === 'string' && EMAIL.test(v) && /email|address/i.test(k))?.[1] as string | undefined;
     if (addr && (!email || addr === email)) {
       email = addr.trim();
-      const check = entries.find(([k, v]) => /status|check|verif|valid|deliver|result/i.test(k) && (typeof v === 'string' || typeof v === 'boolean'));
-      if (check && (check[1] === true || /^(valid|verified|deliverable)$/i.test(String(check[1])))) verified = true;
+      if (typeof o.score === 'number') score = o.score;
+      const check = entries.find(([k, v]) => /status|check|verif|valid|deliver|result/i.test(k) && v !== null && v !== undefined && typeof v !== 'string' ? true : /status|check|verif|valid|deliver|result/i.test(k) && typeof v === 'string');
+      if (check) {
+        const val = check[1] && typeof check[1] === 'object' ? (check[1] as Json).status : check[1];
+        if (isValid(val)) verified = true;
+      }
     } else if (!email) {
       for (const [, v] of entries) if (typeof v === 'string' && EMAIL.test(v)) { email = v.trim(); break; }
     }
     for (const [, v] of entries) if (v && typeof v === 'object') walk(v, depth + 1);
   };
   walk(obj, 0);
-  return { email, verified: email ? verified : false };
+  return { email, verified: email ? verified : false, score: email ? score : undefined };
 }

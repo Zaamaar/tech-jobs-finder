@@ -14,7 +14,9 @@ const { normalizeLead, parseCsv, classifySegment } = await import('../src/leads.
 const { templateDraft, followUpDraft, validateDraft, draftLead, OPT_OUT } = await import('../src/draft.js');
 const { dailyAllowance, inSendWindow, runSend } = await import('../src/send.js');
 const { upsertLeads, loadLeads, saveLeads, addSuppression } = await import('../src/store.js');
-const { fillTemplate, extractItems, findEmail, assertProviderOk } = await import('../src/monid.js');
+const { fillTemplate, extractItems, findEmail, assertProviderOk, MonidError } = await import('../src/monid.js');
+const { planSearches, lookupEmails } = await import('../src/find.js');
+const { isTechIndustry, emailTrusted } = await import('../src/leads.js');
 const profile = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../profile.json'), 'utf8'));
 
 const mk = (o: Record<string, unknown> = {}) =>
@@ -167,7 +169,7 @@ describe('send limits', () => {
     const s = await runSend(profile, { dryRun: false, now: wed, transport, sleep: async () => {} });
     expect(s.sent).toBe(2); // 2 per domain cap; third acme skipped; unverified skipped
     expect(s.skipped.map((k) => k.reason).join('|')).toMatch(/already 2 emails to acme.com/);
-    expect(s.skipped.map((k) => k.reason).join('|')).toMatch(/not marked verified/);
+    expect(s.skipped.map((k) => k.reason).join('|')).toMatch(/not verified/);
     expect(loadLeads().filter((l) => l.status === 'sent')).toHaveLength(2);
     const again = await runSend(profile, { dryRun: false, now: wed, transport, sleep: async () => {} });
     expect(again.sent).toBe(0); // already sent are not re-sent
@@ -198,5 +200,65 @@ describe('send limits', () => {
     expect(s.sent).toBe(0);
     expect(transport.sendMail).toHaveBeenCalledTimes(1);
     expect(s.stoppedBecause).toMatch(/SMTP error/);
+  });
+});
+
+describe('finding people and emails', () => {
+  it('spreads a small search cap across regions and segments', () => {
+    const plan = planSearches(['it-support', 'cloud-devops', 'recruiter'], ['South Africa', 'United Arab Emirates', 'United Kingdom', 'Netherlands'], 4);
+    expect(plan).toHaveLength(4);
+    expect(new Set(plan.map((p) => p.region)).size).toBe(4);
+    expect(new Set(plan.map((p) => p.segment)).size).toBeGreaterThan(1);
+  });
+  it('never repeats a search', () => {
+    const plan = planSearches(['it-support'], ['A', 'B'], 6);
+    expect(new Set(plan.map((p) => `${p.region}|${p.title}`)).size).toBe(plan.length);
+  });
+  it('filters known non-tech industries, keeps tech and unknown', () => {
+    expect(isTechIndustry('Information Technology & Services')).toBe(true);
+    expect(isTechIndustry('Computer Software')).toBe(true);
+    expect(isTechIndustry(undefined)).toBe(true);
+    expect(isTechIndustry('Primary/Secondary Education')).toBe(false);
+    expect(isTechIndustry('Retail')).toBe(false);
+    expect(isTechIndustry('Civil Engineering')).toBe(false);
+    expect(isTechIndustry('Staffing and Recruiting')).toBe(false);
+    expect(isTechIndustry('Staffing and Recruiting', 'recruiter')).toBe(true);
+  });
+  it('treats provider-guessed emails by score; accept_all is not verified', () => {
+    const hunter = (status: string, score: number) => ({ data: { email: 'a@b.co', score, accept_all: false, verification: { status } } });
+    expect(findEmail(hunter('accept_all', 97))).toEqual({ email: 'a@b.co', verified: false, score: 97 });
+    expect(findEmail(hunter('valid', 90))).toEqual({ email: 'a@b.co', verified: true, score: 90 });
+    expect(emailTrusted({ emailStatus: 'found', emailScore: 97 }, 85)).toBe(true);
+    expect(emailTrusted({ emailStatus: 'found', emailScore: 74 }, 85)).toBe(false);
+    expect(emailTrusted({ emailStatus: 'verified' }, 85)).toBe(true);
+    expect(emailTrusted({ emailStatus: 'found' }, 85)).toBe(false);
+  });
+  it('falls back to the next provider when one is rate limited, and stops using the limited one', async () => {
+    const leads = [mk({ email: undefined, name: 'Ann Lee', email_status: undefined, job_company_website: 'https://www.acme.com/about' }), mk({ email: undefined, name: 'Bo Ray', email_status: undefined, job_company_website: 'bray.io' })];
+    for (const l of leads) { delete l.email; delete l.emailStatus; }
+    const calls: string[] = [];
+    const run = async (provider: string, _e: string, input: any) => {
+      calls.push(provider);
+      if (provider === 'primary') throw new MonidError(429, 'provider returned HTTP 429. Rate limited: try again in about 14h.');
+      return { output: { data: { email: `${input.queryParams.first_name}@${input.queryParams.domain}`.toLowerCase(), score: 95, verification: { status: 'accept_all' } } } };
+    };
+    const cfgs = [
+      { name: 'p', provider: 'primary', endpoint: '/x', input: { linkedinUrl: '{{linkedin}}' }, inputByName: { fullName: '{{name}}' } },
+      { name: 'h', provider: 'hunter', endpoint: '/y', needs: ['domain' as const], input: { queryParams: { domain: '{{domain}}', first_name: '{{first}}', last_name: '{{last}}' } } },
+    ];
+    const r = await lookupEmails(leads, cfgs, 10, run, () => {});
+    expect(r.found).toBe(2);
+    expect(calls.filter((c) => c === 'primary')).toHaveLength(1); // disabled after the first 429
+    expect(leads[0].email).toBe('ann@acme.com');
+    expect(leads[0].emailScore).toBe(95);
+    expect(leads[0].emailStatus).toBe('found');
+  });
+  it('respects the lookup cap and skips providers whose needs are missing', async () => {
+    const mkL = (n: string) => { const l = mk({ name: n, job_company_website: '' }); delete l.email; delete l.emailStatus; return l; };
+    const leads = [mkL('Cy Dee'), mkL('Di Eve'), mkL('Ed Fay')];
+    const run = vi.fn();
+    const r = await lookupEmails(leads, [{ provider: 'h', endpoint: '/y', needs: ['domain'], input: { d: '{{domain}}' } }], 2, run, () => {});
+    expect(run).not.toHaveBeenCalled(); // no domain, so provider skipped (nothing charged)
+    expect(r.lookups).toBe(2);
   });
 });

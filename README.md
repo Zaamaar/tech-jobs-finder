@@ -57,6 +57,10 @@ Already filled from your CV. Add `"cv": "https://..."` under `links` (e.g. a pag
 
 Check everything: `npm run outreach -- doctor`
 
+## Finding contacts
+`find` spreads searches across regions (South Africa, UAE, UK, Netherlands, Germany, Ireland, Canada, US, Australia, Singapore) and segments, keeps only people at tech/IT companies, **saves everyone it finds even without an email**, then looks up emails for the first few. Email providers are tried in order (outbound.dev, then Hunter); a rate-limited provider is skipped. Hunter returns *guessed* addresses with a confidence score; the tool only sends to addresses that are verified or score at least `MIN_EMAIL_SCORE` (default 85).
+`enrich` looks up emails for saved leads that still have none, without searching again. Both print your Monid balance before and after. Typical cost: about $0.01 per 10 people and $0.02 to $0.025 per email found.
+
 ## Daily routine (about 10 minutes)
 ```bash
 npm run outreach -- find --segment all            # contacts (free-tier capped)

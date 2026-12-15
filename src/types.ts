@@ -27,6 +27,10 @@ export interface Lead {
   linkedin?: string;
   email?: string;
   emailStatus?: 'verified' | 'found' | 'unknown';
+  /** Provider confidence 0-100 for guessed/inferred addresses (e.g. Hunter). */
+  emailScore?: number;
+  companyDomain?: string;
+  industry?: string;
   location?: string;
   segment: Segment;
   status: Status;
