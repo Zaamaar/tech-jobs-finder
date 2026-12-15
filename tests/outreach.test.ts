@@ -105,7 +105,8 @@ describe('first email format', () => {
       const d = templateDraft(mk({ title: t }), profile);
       expect(d.body).not.toMatch(/https?:|www\./);
       expect(d.body).toMatch(/send my CV/);
-      expect(d.body.trim().endsWith(profile.name)).toBe(true);
+      expect(d.body.trim().endsWith(`${profile.name}\nLinkedIn: ${profile.handles.linkedin}\nMedium: ${profile.handles.medium}`)).toBe(true);
+      expect(validateDraft(d, mk({ title: t }), profile)).toEqual([]);
     }
   });
   it('tailors the ask to the recipient role', () => {

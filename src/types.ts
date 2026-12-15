@@ -46,6 +46,8 @@ export interface Profile {
   /** Completes "I'm looking for ...", must make clear it is remote. */
   intent: string;
   links: { github?: string; linkedin?: string; portfolio?: string; cv?: string };
+  /** Plain-text usernames shown in the signature (not links, so first emails stay link-free). */
+  handles?: { linkedin?: string; medium?: string };
   skills: string[];
   certs: string[];
   /** True, specific proof points. The drafter may use at most one per email. */

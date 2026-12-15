@@ -7,9 +7,11 @@ const MAX_WORDS = 170; // full email incl. greeting, opt-out, signature
 export type Kind = 'first' | 'followup';
 export const CV_OFFER = "Happy to send my CV if that would be useful.";
 
-/** First email: name only, NO links (links hurt cold-email deliverability). Follow-up: name + at most the CV link. */
+/** Name plus plain-text usernames. First email: NO links (links hurt cold-email deliverability). Follow-up: at most the CV link. */
 export function signature(profile: Profile, kind: Kind = 'first'): string {
   const lines = [profile.name];
+  if (profile.handles?.linkedin) lines.push(`LinkedIn: ${profile.handles.linkedin}`);
+  if (profile.handles?.medium) lines.push(`Medium: ${profile.handles.medium}`);
   if (kind === 'followup' && profile.links.cv) lines.push(profile.links.cv);
   return lines.join('\n');
 }
