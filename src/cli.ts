@@ -29,7 +29,7 @@ program.command('init').description('Create .env and monid.config.json from the 
 program.command('doctor').description('Check that everything is configured (never prints secrets)').action(() => {
   const ok = (b: boolean, label: string, fix = '') => say(`${b ? '✓' : '✗'} ${label}${b ? '' : '  → ' + fix}`);
   let profileOk = false;
-  try { const p = loadProfile(); profileOk = true; ok(!!p.links.cv, 'profile.links.cv (link to your CV, not an attachment)', 'host your CV (Drive/portfolio) and add the URL'); } catch (e) { ok(false, 'profile.json', (e as Error).message); }
+  try { const p = loadProfile(); profileOk = true; ok(!!p.links.cv, 'profile.links.cv (only used in follow-ups and replies; first emails have no links)', 'host your CV (portfolio/Drive) and add the URL'); } catch (e) { ok(false, 'profile.json', (e as Error).message); }
   ok(profileOk, 'profile.json readable');
   ok(!!settings.monidKey, 'MONID_API_KEY', 'create at app.monid.ai/access/api-keys');
   ok(fs.existsSync(path.join(ROOT, 'monid.config.json')), 'monid.config.json', 'npm run outreach -- init');
@@ -141,7 +141,7 @@ program.command('review').description('Read each draft and approve / reject / ed
       say('─'.repeat(70));
       say(`${l.name} · ${l.title || '?'} · ${l.company} · ${l.email} (${l.emailStatus}) · ${l.segment}`);
       say(`LinkedIn: ${l.linkedin ?? '-'}\nSubject: ${l.draft!.subject}\n\n${l.draft!.body}\n`);
-      const issues = validateDraft(l.draft!, l, profile);
+      const issues = validateDraft(l.draft!, l, profile, 'first');
       if (issues.length) say(`⚠ checks failed: ${issues.join('; ')}\n`);
       const a = (await rl.question('> ')).trim().toLowerCase();
       if (a === 'a') { if (issues.length) { say('Fix the issues first (e)dit or reject.'); continue; } l.status = 'approved'; break; }

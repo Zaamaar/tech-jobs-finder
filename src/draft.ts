@@ -4,19 +4,19 @@ import type { Draft, Lead, Profile, Segment } from './types.js';
 export const OPT_OUT = `If you'd rather not hear from me, just reply "no" and I won't email again.`;
 const MAX_WORDS = 170; // full email incl. greeting, opt-out, signature
 
-export function signature(profile: Profile): string {
-  const l = profile.links;
+export type Kind = 'first' | 'followup';
+export const CV_OFFER = "Happy to send my CV if that would be useful.";
+
+/** First email: name only, NO links (links hurt cold-email deliverability). Follow-up: name + at most the CV link. */
+export function signature(profile: Profile, kind: Kind = 'first'): string {
   const lines = [profile.name];
-  if (l.cv) lines.push(`CV: ${l.cv}`);
-  if (l.github) lines.push(`GitHub: ${l.github}`);
-  if (l.linkedin) lines.push(`LinkedIn: ${l.linkedin}`);
-  if (l.portfolio) lines.push(`Portfolio: ${l.portfolio}`);
+  if (kind === 'followup' && profile.links.cv) lines.push(profile.links.cv);
   return lines.join('\n');
 }
 
-export function assemble(core: string, lead: Lead, profile: Profile): string {
+export function assemble(core: string, lead: Lead, profile: Profile, kind: Kind = 'first'): string {
   const greet = lead.firstName ? `Hi ${lead.firstName},` : 'Hello,';
-  return `${greet}\n\n${core.trim()}\n\n${OPT_OUT}\n\nThanks,\n${signature(profile)}`;
+  return `${greet}\n\n${core.trim()}\n\n${OPT_OUT}\n\nThanks,\n${signature(profile, kind)}`;
 }
 
 const roleOf = (lead: Lead) => (lead.title ? `As ${lead.title.replace(/^(the|a)\s+/i, '')}${lead.company ? ` at ${lead.company}` : ''}` : lead.company ? `At ${lead.company}` : 'In your role');
@@ -25,7 +25,7 @@ export function templateDraft(lead: Lead, profile: Profile): Draft {
   const angle = profile.angles[lead.segment];
   const proof = profile.highlights[angle.highlight] ?? profile.highlights[0] ?? '';
   const ask = angle.ask.replaceAll('{company}', lead.company || 'your company');
-  const core = `${profile.intro} I'm looking for ${profile.intent}.\n\n${proof ? `For context: ${proof}. ` : ''}${roleOf(lead)}, ${ask}`;
+  const core = `${profile.intro} I'm looking for ${profile.intent}.\n\n${proof ? `For context: ${proof}. ` : ''}${roleOf(lead)}, ${ask} ${CV_OFFER}`;
   const subject: Record<Segment, string> = {
     recruiter: `Entry-level remote IT/cloud roles${lead.company ? ` at ${lead.company}` : ''}`,
     'it-support': `Remote IT support roles${lead.company ? ` at ${lead.company}` : ''}: quick question`,
@@ -38,7 +38,7 @@ export function followUpDraft(lead: Lead, profile: Profile): Draft {
   const core = `Following up briefly on my note from last week. I'm still looking for ${profile.intent}. If there's nothing at ${lead.company || 'your company'} right now, a pointer to someone who hires for these roles would help a lot.`;
   return {
     subject: `Re: ${lead.draft?.subject ?? 'my note'}`,
-    body: assemble(core, lead, profile),
+    body: assemble(core, lead, profile, 'followup'),
     source: 'template',
     createdAt: new Date().toISOString(),
   };
@@ -55,7 +55,7 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const hasTerm = (text: string, term: string) => new RegExp(`(?<![a-z0-9])${esc(term)}(?![a-z0-9])`, 'i').test(text);
 
 /** Returns a list of problems. Empty list = safe to send. */
-export function validateDraft(d: Pick<Draft, 'subject' | 'body'>, lead: Lead, profile: Profile): string[] {
+export function validateDraft(d: Pick<Draft, 'subject' | 'body'>, lead: Lead, profile: Profile, kind: Kind = 'first'): string[] {
   const issues: string[] = [];
   const words = d.body.trim().split(/\s+/).length;
   if (words > MAX_WORDS) issues.push(`too long (${words} words, max ${MAX_WORDS})`);
@@ -64,11 +64,16 @@ export function validateDraft(d: Pick<Draft, 'subject' | 'body'>, lead: Lead, pr
   if (/\[[^\]]*\]|\{\{|\}\}|<[^>]+>/.test(d.subject + d.body)) issues.push('contains a placeholder or markup');
   if (!d.body.includes(OPT_OUT)) issues.push('missing opt-out line');
   if (!/remote/i.test(d.body)) issues.push('does not state that you are looking for remote work');
-  if (!/lagos|nigeria/i.test(d.body) && /nigeria|lagos/i.test(profile.location + profile.intro)) issues.push('does not mention where you are based');
+  if (kind === 'first') {
+    if (!/lagos|nigeria/i.test(d.body) && /nigeria|lagos/i.test(profile.location + profile.intro)) issues.push('does not mention where you are based');
+    if (!/\b(cv|resume|résumé)\b/i.test(d.body)) issues.push('does not offer to send your CV');
+  }
 
-  const allowedUrls = new Set(Object.values(profile.links).filter(Boolean).map((u) => u!.replace(/[).,]+$/, '')));
-  for (const u of d.body.match(/https?:\/\/\S+/g) ?? []) {
-    if (!allowedUrls.has(u.replace(/[).,]+$/, ''))) issues.push(`unknown link: ${u}`);
+  const urls = d.body.match(/(https?:\/\/|www\.)\S+/gi) ?? [];
+  if (kind === 'first' && urls.length) issues.push('first email must contain no links (offer the CV on request instead)');
+  if (kind === 'followup') {
+    const cv = profile.links.cv?.replace(/[).,]+$/, '');
+    if (urls.length > 1 || urls.some((u) => u.replace(/[).,]+$/, '') !== cv)) issues.push('follow-up may contain only your CV link');
   }
 
   const allowedText = [JSON.stringify(profile), lead.title, lead.company].join(' ');
@@ -88,9 +93,9 @@ export function buildPrompt(lead: Lead, profile: Profile) {
     '- Exactly 2 short paragraphs of plain text, 60 to 100 words in total.',
     '- No greeting, no sign-off, no links, no emojis, no placeholders, no em dashes.',
     '- First paragraph: say who the candidate is (use candidate.intro) and that they are looking for candidate.intent. It must be clear the role is remote and that they are based in Nigeria.',
-    '- Second paragraph: use AT MOST ONE proof point, chosen from candidate.highlights, then one specific, low-pressure ask based on recipient.title/segment.',
+    '- Second paragraph: use AT MOST ONE proof point, chosen from candidate.highlights, then one specific, low-pressure ask tailored to recipient.title and segment, then a final short sentence offering to send the CV on request.',
     '- Use ONLY facts present in the JSON. Never invent experience, certifications, tools, or anything about the recipient or their company. Do not claim to have read their posts, site, or products. Do not flatter.',
-    '- Do not use the word "passionate". Do not say "I hope this email finds you well".',
+    '- Never include any URL or link. Do not use the word "passionate". Do not say "I hope this email finds you well".',
     '"subject": under 60 characters, specific and plain, no exclamation marks.',
   ].join('\n');
   const user = JSON.stringify({
@@ -158,7 +163,7 @@ export async function draftLead(lead: Lead, profile: Profile, opts: { useLlm: bo
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const r = await call(system, user);
-        const draft: Draft = { subject: r.subject, body: assemble(r.body, lead, profile), source: 'llm', createdAt: new Date().toISOString() };
+        const draft: Draft = { subject: r.subject, body: assemble(r.body, lead, profile, 'first'), source: 'llm', createdAt: new Date().toISOString() };
         lastIssues = validateDraft(draft, lead, profile);
         if (!lastIssues.length) return { draft };
       } catch (e) {

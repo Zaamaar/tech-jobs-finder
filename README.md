@@ -15,6 +15,7 @@ Nothing is sent without your explicit `send --yes`. Everything else is reversibl
 - **Warm-up:** 10/day in week 1, 20/day in week 2, then `DAILY_LIMIT` (default 30, which matches Monid's free email lookups).
 - **Verified emails only** (`REQUIRE_VERIFIED=true`). Unverified addresses are skipped.
 - Mon to Fri, inside `SEND_WINDOW`, random 90 to 240 s gaps, max 2 emails per company domain per day.
+- **First emails are plain text: no links, no attachments.** They end with "Happy to send my CV if that would be useful." The CV link appears only in a follow-up (one link max) or when you reply to someone who asks.
 - **Draft checks:** every email must state it is remote, include an opt-out line, and may not mention a tool, cert or link that is not in `profile.json`. Failing LLM drafts fall back to a template.
 - Do-not-contact list (`mark <email> dnc`). Bounces are added automatically.
 - Stops on any SMTP error instead of retrying.
@@ -29,7 +30,7 @@ npm run outreach -- init
 ```
 
 ### 1. Your facts: `profile.json`
-Already filled from your CV. Add `"cv": "https://..."` under `links` (a public link to your CV; do not attach files to cold emails). Never add a skill or cert you do not have: the drafter and checker only trust this file.
+Already filled from your CV. Add `"cv": "https://..."` under `links` (e.g. a page on your portfolio). It is used only in follow-ups; send the CV yourself when someone replies and asks. Never add a skill or cert you do not have: the drafter and checker only trust this file.
 
 ### 2. Monid key (contacts)
 1. Sign up at <https://app.monid.ai> and create a key at <https://app.monid.ai/access/api-keys> (shown once).

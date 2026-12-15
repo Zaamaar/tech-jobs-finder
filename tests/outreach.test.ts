@@ -11,7 +11,7 @@ process.env.SEND_TIMEZONE = 'Africa/Lagos';
 process.env.SEND_WINDOW = '09:00-16:00';
 
 const { normalizeLead, parseCsv, classifySegment } = await import('../src/leads.js');
-const { templateDraft, validateDraft, draftLead, OPT_OUT } = await import('../src/draft.js');
+const { templateDraft, followUpDraft, validateDraft, draftLead, OPT_OUT } = await import('../src/draft.js');
 const { dailyAllowance, inSendWindow, runSend } = await import('../src/send.js');
 const { upsertLeads, loadLeads, saveLeads, addSuppression } = await import('../src/store.js');
 const { fillTemplate, extractItems, findEmail } = await import('../src/monid.js');
@@ -65,7 +65,7 @@ describe('draft safety', () => {
     const l = mk();
     const good = templateDraft(l, profile);
     expect(validateDraft({ ...good, body: good.body + ' I am CCNA certified.' }, l, profile).join()).toMatch(/ccna/i);
-    expect(validateDraft({ ...good, body: good.body + ' See https://evil.example' }, l, profile).join()).toMatch(/unknown link/);
+    expect(validateDraft({ ...good, body: good.body + ' See https://evil.example' }, l, profile).join()).toMatch(/no links/);
     expect(validateDraft({ ...good, body: good.body.replace(OPT_OUT, '') }, l, profile).join()).toMatch(/opt-out/);
     expect(validateDraft({ ...good, subject: 'ACT NOW!!!' }, l, profile).join()).toMatch(/spammy/);
   });
@@ -81,10 +81,37 @@ describe('draft safety', () => {
   it('accepts a clean LLM draft', async () => {
     process.env.LLM_PROVIDER = 'gemini';
     const l = mk();
-    const body = `I'm an early-career cloud and IT support engineer based in Lagos, Nigeria, looking for a remote entry-level role in IT support. I'm open to contract work.\n\nI tracked down a DNS resolver failure that was blocking AWS CLI access. Could you point me to who hires for service desk roles at Acme?`;
+    const body = `I'm an early-career cloud and IT support engineer based in Lagos, Nigeria, looking for a remote entry-level role in IT support. I'm open to contract work.\n\nI tracked down a DNS resolver failure that was blocking AWS CLI access. Could you point me to who hires for service desk roles at Acme? Happy to send my CV if that would be useful.`;
     const r = await draftLead(l, profile, { useLlm: true, llm: async () => ({ subject: 'Remote IT support roles at Acme', body }) });
     expect(r.draft.source).toBe('llm');
     expect(r.draft.body.startsWith('Hi Jane,')).toBe(true);
+  });
+});
+
+describe('first email format', () => {
+  it('has no links and offers the CV on request', () => {
+    for (const t of ['IT Support Manager', 'DevOps Manager', 'Technical Recruiter']) {
+      const d = templateDraft(mk({ title: t }), profile);
+      expect(d.body).not.toMatch(/https?:|www\./);
+      expect(d.body).toMatch(/send my CV/);
+      expect(d.body.trim().endsWith(profile.name)).toBe(true);
+    }
+  });
+  it('tailors the ask to the recipient role', () => {
+    const a = templateDraft(mk({ title: 'IT Support Manager' }), profile).body;
+    const b = templateDraft(mk({ title: 'Technical Recruiter' }), profile).body;
+    expect(a).toMatch(/As IT Support Manager at Acme/);
+    expect(a).toMatch(/service desk team hires remotely/);
+    expect(b).toMatch(/As Technical Recruiter at Acme/);
+    expect(b).toMatch(/openings suitable for remote contractors/);
+  });
+  it('follow-up may carry only the CV link and still passes checks', () => {
+    const l = mk();
+    l.draft = templateDraft(l, profile);
+    const withCv = { ...profile, links: { ...profile.links, cv: 'https://me.dev/cv' } };
+    const f = followUpDraft(l, withCv);
+    expect(validateDraft(f, l, withCv, 'followup')).toEqual([]);
+    expect(validateDraft({ ...f, body: f.body + ' https://x.io' }, l, withCv, 'followup').join()).toMatch(/only your CV link/);
   });
 });
 
@@ -134,6 +161,17 @@ describe('send limits', () => {
     expect(again.sent).toBe(0); // already sent are not re-sent
     const closed = await runSend(profile, { dryRun: false, now: new Date('2026-12-16T22:00:00Z'), transport });
     expect(closed.stoppedBecause).toMatch(/outside send window/);
+  });
+  it('sends a due follow-up once, 7+ days after the first email', async () => {
+    const l = approved({});
+    l.status = 'sent';
+    l.sentAt = '2026-12-05T09:00:00Z';
+    l.followUp = followUpDraft(l, profile);
+    saveLeads([l]);
+    const transport = { sendMail: vi.fn().mockResolvedValue({ messageId: '<f>' }) };
+    expect((await runSend(profile, { dryRun: false, now: wed, transport, sleep: async () => {} })).sent).toBe(1);
+    expect(loadLeads()[0].status).toBe('followup-sent');
+    expect((await runSend(profile, { dryRun: false, now: wed, transport, sleep: async () => {} })).sent).toBe(0);
   });
   it('respects the week-1 allowance of 10', async () => {
     saveLeads(Array.from({ length: 15 }, (_, i) => approved({ name: `P${i} Q`, email: `p${i}@d${i}.com` })));

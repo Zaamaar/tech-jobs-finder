@@ -100,7 +100,7 @@ export async function runSend(profile: Profile, opts: SendOptions): Promise<Send
     if (!draft || !lead.email) { skip('no draft or no email'); continue; }
     if (isSuppressed(lead.email, suppression)) { skip('on do-not-contact list'); continue; }
     if (settings.requireVerified && lead.emailStatus !== 'verified') { skip('email not marked verified'); continue; }
-    const issues = validateDraft(draft, lead, profile);
+    const issues = validateDraft(draft, lead, profile, isFollowUp ? 'followup' : 'first');
     if (issues.length) { skip('draft failed checks: ' + issues.join('; ')); continue; }
     const dom = domainOf(lead.email);
     if ((perDomain.get(dom) ?? 0) >= settings.maxPerDomainPerDay) { skip(`already ${settings.maxPerDomainPerDay} emails to ${dom} today`); continue; }
