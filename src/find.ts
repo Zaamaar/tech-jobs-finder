@@ -16,11 +16,15 @@ export interface EmailProviderCfg {
   /** Lead fields this provider needs; the provider is skipped for leads missing them. */
   needs?: ('linkedin' | 'domain')[];
 }
+export interface PeopleCfg { name?: string; provider: string; endpoint: string; input: Record<string, unknown> }
 export interface MonidCfg {
-  people: { provider: string; endpoint: string; input: Record<string, unknown> };
+  people: PeopleCfg;
+  /** Tried in order when the main people provider is rate limited. */
+  peopleFallbacks?: PeopleCfg[];
   emails?: EmailProviderCfg[];
   email?: EmailProviderCfg; // older single-provider config
 }
+export const peopleProviders = (c: MonidCfg): PeopleCfg[] => [c.people, ...(c.peopleFallbacks ?? [])];
 export const emailProviders = (c: MonidCfg): EmailProviderCfg[] => c.emails ?? (c.email ? [c.email] : []);
 
 /** Spread searches across regions and segments so a small cap is not spent entirely on one country. */
@@ -50,25 +54,58 @@ const prune = (o: unknown): unknown => {
   return o;
 };
 
-export async function searchPeople(cfg: MonidCfg['people'], plan: Search[], opts: { perSearch: number; industryFilter: boolean }, run: RunFn, log: (s: string) => void): Promise<{ leads: Lead[]; returned: number }> {
+const SHORT_WAIT_SEC = 75;
+
+export async function searchPeople(
+  providers: PeopleCfg[],
+  plan: Search[],
+  opts: { perSearch: number; industryFilter: boolean },
+  run: RunFn,
+  log: (s: string) => void,
+  paused: Record<string, number> = {},
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+  now: () => number = Date.now,
+): Promise<{ leads: Lead[]; returned: number }> {
   const found: Lead[] = [];
   let returned = 0;
   let n = 0;
+  const keyOf = (c: PeopleCfg) => `people:${c.name ?? c.provider}`;
   for (const { segment, region, title } of plan) {
     n++;
     const vars = { query: `${title} ${region}`, title, location: region, limit: opts.perSearch };
-    try {
-      const res = await run(cfg.provider, cfg.endpoint, prune(fillTemplate(cfg.input, vars)));
-      const all = extractItems(res).map((r) => normalizeLead(r, segment)).filter((l): l is Lead => !!l && !!l.company);
-      const kept = opts.industryFilter ? all.filter((l) => isTechIndustry(l.industry, l.segment)) : all;
-      for (const l of kept) l.location ??= region;
-      returned += all.length;
-      log(`search ${n}: "${vars.query}" → ${all.length} people, ${kept.length} at tech/IT companies`);
-      found.push(...kept);
-    } catch (e) {
-      log(`search failed: ${(e as Error).message}`);
-      if (e instanceof MonidError && e.status === 402) break;
+    let done = false;
+    for (let attempt = 0; attempt < 2 && !done; attempt++) {
+      const live = providers.filter((c) => (paused[keyOf(c)] ?? 0) <= now());
+      if (!live.length) break;
+      for (const c of live) {
+        try {
+          const res = await run(c.provider, c.endpoint, prune(fillTemplate(c.input, vars)));
+          const all = extractItems(res).map((r) => normalizeLead(r, segment)).filter((l): l is Lead => !!l && !!l.company);
+          const kept = opts.industryFilter ? all.filter((l) => isTechIndustry(l.industry, l.segment)) : all;
+          for (const l of kept) l.location ??= region;
+          returned += all.length;
+          log(`search ${n}: "${vars.query}" → ${all.length} people, ${kept.length} at tech/IT companies (${c.name ?? c.provider})`);
+          found.push(...kept);
+          done = true;
+          break;
+        } catch (e) {
+          const err = e as MonidError;
+          log(`${c.name ?? c.provider} search: ${err.message}`);
+          if (err.status === 402) return { leads: found, returned };
+          if (err.status === 429) paused[keyOf(c)] = now() + (err.retryAfter ?? 300) * 1000;
+        }
+      }
+      if (!done) {
+        // every provider is paused: if one frees up soon, wait for it and try once more
+        const soonest = Math.min(...providers.map((c) => paused[keyOf(c)] ?? 0));
+        const waitMs = soonest - now();
+        if (attempt === 0 && waitMs > 0 && waitMs <= SHORT_WAIT_SEC * 1000) {
+          log(`all search providers are throttled; waiting ${Math.ceil(waitMs / 1000) + 2}s...`);
+          await sleep(waitMs + 2000);
+        } else break;
+      }
     }
+    if (!done) log(`search ${n} skipped: every search provider is rate limited right now`);
   }
   return { leads: found, returned };
 }

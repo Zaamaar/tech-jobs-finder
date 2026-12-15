@@ -46,8 +46,12 @@ export class Monid {
       json = { raw: text };
     }
     if (!res.ok && res.status !== 202) {
-      const hint = res.status === 402 ? ' (insufficient balance: stop here, nothing more will be spent)' : '';
-      throw new MonidError(res.status, `${json?.message ?? 'HTTP ' + res.status}${hint}`);
+      const ra = json?.providerResponse?.error?.retryAfterSeconds ?? (Number(res.headers.get('retry-after')) || undefined);
+      const retryAfter = typeof ra === 'number' ? ra : undefined;
+      let msg = json?.message ?? `HTTP ${res.status}`;
+      if (res.status === 429) msg = `rate limited${retryAfter ? `, retry in ${retryAfter >= 3600 ? Math.ceil(retryAfter / 3600) + 'h' : retryAfter + 's'}` : ''} (nothing charged)`;
+      if (res.status === 402) msg += ' (insufficient balance: stop here, nothing more will be spent)';
+      throw new MonidError(res.status, msg, retryAfter);
     }
     return { status: res.status, body: json };
   }
@@ -103,6 +107,9 @@ export function extractItems(body: Json): Json[] {
     body?.data,
     body?.items,
     body?.output?.items,
+    body?.output?.profiles,
+    body?.output?.people,
+    body?.output?.leads,
     body?.output?.results,
     body?.output?.data,
     body?.result?.items,
@@ -111,7 +118,14 @@ export function extractItems(body: Json): Json[] {
     body?.data?.results,
   ];
   for (const c of candidates) if (Array.isArray(c)) return c;
-  return [];
+  // last resort: the first array of person-like objects anywhere in the output
+  const looksLikePerson = (o: Json) => o && typeof o === 'object' && ('linkedin_url' in o || 'full_name' in o || 'fullName' in o);
+  const dig = (o: Json, depth: number): Json[] | undefined => {
+    if (Array.isArray(o)) return o.length && looksLikePerson(o[0]) ? o : undefined;
+    if (o && typeof o === 'object' && depth < 5) for (const v of Object.values(o)) { const r = dig(v, depth + 1); if (r) return r; }
+    return undefined;
+  };
+  return dig(body?.output ?? body, 0) ?? [];
 }
 
 /** Find an email anywhere in a result: verified only if the provider's check says "valid" (accept_all/catch-all/unknown are NOT verified). */

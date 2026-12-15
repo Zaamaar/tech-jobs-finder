@@ -1,11 +1,12 @@
 {
-  "_help": "Verified against the live Monid API. outbound.dev: people search ~$0.001/person; email lookup $0.02 only when found. hunterio: $0.0245 only when found, returns a confidence score; uses domain, else company name, else LinkedIn handle. Providers are tried in order; a rate-limited one is paused (remembered between runs).",
+  "_help": "Verified against the live Monid API. People search: fuseai (~$0.002/person) with outbound.dev as backup (it throttles to ~1 request/minute). Email: outbound.dev ($0.02 when found; may be rate limited for hours) then hunterio ($0.0245 when found, with a confidence score). Providers are tried in order; a rate-limited one is paused and remembered between runs.",
   "people": {
-    "provider": "outbound.dev",
+    "name": "fuseai",
+    "provider": "fuseai",
     "endpoint": "/people/search",
     "input": {
-      "query": "{{query}}",
-      "limit": "{{limit}}"
+      "query": "{{title}} at technology or IT services companies in {{location}}",
+      "size": "{{limit}}"
     }
   },
   "emails": [
@@ -34,6 +35,17 @@
           "last_name": "{{last}}",
           "max_duration": 10
         }
+      }
+    }
+  ],
+  "peopleFallbacks": [
+    {
+      "name": "outbound",
+      "provider": "outbound.dev",
+      "endpoint": "/people/search",
+      "input": {
+        "query": "{{title}} at technology or IT services companies in {{location}}",
+        "limit": "{{limit}}"
       }
     }
   ]

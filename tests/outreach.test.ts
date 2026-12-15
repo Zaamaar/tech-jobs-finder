@@ -15,7 +15,7 @@ const { templateDraft, followUpDraft, validateDraft, draftLead } = await import(
 const { runSend } = await import('../src/send.js');
 const { upsertLeads, loadLeads, saveLeads, addSuppression } = await import('../src/store.js');
 const { fillTemplate, extractItems, findEmail, assertProviderOk, MonidError } = await import('../src/monid.js');
-const { planSearches, lookupEmails } = await import('../src/find.js');
+const { planSearches, lookupEmails, searchPeople } = await import('../src/find.js');
 const { isTechIndustry, emailTrusted } = await import('../src/leads.js');
 const profile = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../profile.json'), 'utf8'));
 
@@ -48,6 +48,11 @@ describe('leads', () => {
 describe('monid helpers', () => {
   it('fills templates keeping numeric types', () => {
     expect(fillTemplate({ q: '{{query}} x', limit: '{{limit}}' }, { query: 'a', limit: 10 })).toEqual({ q: 'a x', limit: 10 });
+  });
+  it('finds people wherever the provider nests them', () => {
+    expect(extractItems({ output: { profiles: [{ full_name: 'A' }], total: 1 } })).toHaveLength(1);
+    expect(extractItems({ output: { page: { weird: [{ linkedin_url: 'x', full_name: 'B' }] } } })).toHaveLength(1);
+    expect(extractItems({ output: { filters: { a: [1, 2] } } })).toEqual([]);
   });
   it('extracts items and emails from odd shapes', () => {
     expect(extractItems({ output: { items: [{ a: 1 }] } })).toHaveLength(1);
@@ -213,6 +218,51 @@ describe('send limits', () => {
     expect(s.sent).toBe(0);
     expect(transport.sendMail).toHaveBeenCalledTimes(1);
     expect(s.stoppedBecause).toMatch(/SMTP error/);
+  });
+});
+
+describe('rate limits', () => {
+  it('reports the real reason for an HTTP 429 and carries the retry time', async () => {
+    const { Monid } = await import('../src/monid.js');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: 'COMPLETED', providerResponse: { httpStatus: 429, error: { retryAfterSeconds: 60 } } }), { status: 429, headers: { 'content-type': 'application/json' } })));
+    try {
+      await new Monid('k').run('p', '/e', {});
+      throw new Error('should have thrown');
+    } catch (e) {
+      expect((e as Error).message).toMatch(/rate limited, retry in 60s/);
+      expect((e as InstanceType<typeof MonidError>).retryAfter).toBe(60);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  const row = { linkedin_url: 'linkedin.com/in/a', full_name: 'Ann Lee', job_title: 'IT Manager', job_company_name: 'Acme', job_company_industry: 'information technology and services' };
+  const cfgs = [
+    { name: 'main', provider: 'main', endpoint: '/s', input: { query: '{{query}}' } },
+    { name: 'backup', provider: 'backup', endpoint: '/s', input: { query: '{{query}}' } },
+  ];
+  it('falls back to the next search provider on a 429 and remembers the pause', async () => {
+    const paused: Record<string, number> = {};
+    const hits: string[] = [];
+    const run = async (p: string) => { hits.push(p); if (p === 'main') throw new MonidError(429, 'rate limited', 60); return { output: { data: [row] } }; };
+    const plan = planSearches(['it-support'], ['South Africa', 'Ireland'], 2);
+    const r = await searchPeople(cfgs, plan, { perSearch: 5, industryFilter: true }, run, () => {}, paused, async () => {}, () => 1_000);
+    expect(r.leads).toHaveLength(2);
+    expect(hits).toEqual(['main', 'backup', 'backup']); // main tried once, then skipped while paused
+    expect(paused['people:main']).toBe(1_000 + 60_000);
+  });
+  it('waits out a short throttle when it is the only provider, then retries once', async () => {
+    let clock = 0;
+    let calls = 0;
+    const run = async () => { calls++; if (calls === 1) throw new MonidError(429, 'rate limited', 60); return { output: { data: [row] } }; };
+    const slept: number[] = [];
+    const r = await searchPeople([cfgs[0]], planSearches(['it-support'], ['South Africa'], 1), { perSearch: 5, industryFilter: true }, run, () => {}, {}, async (ms) => { slept.push(ms); clock += ms; }, () => clock);
+    expect(r.leads).toHaveLength(1);
+    expect(slept[0]).toBeGreaterThanOrEqual(60_000);
+  });
+  it('gives up cleanly (no crash) when every provider is throttled for hours', async () => {
+    const run = async () => { throw new MonidError(429, 'rate limited', 50_000); };
+    const r = await searchPeople(cfgs, planSearches(['it-support'], ['South Africa'], 1), { perSearch: 5, industryFilter: true }, run, () => {}, {}, async () => {}, () => 0);
+    expect(r.leads).toEqual([]);
   });
 });
 
