@@ -1,5 +1,9 @@
 export class MonidError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(
+    public status: number,
+    message: string,
+    public retryAfter?: number, // seconds, when a provider rate limit says how long to wait
+  ) {
     super(message);
   }
 }
@@ -16,7 +20,7 @@ export function assertProviderOk(body: Json): void {
   if (code >= 400) {
     const wait = pr?.error?.retryAfterSeconds;
     const hint = code === 429 && wait ? ` Rate limited: try again in about ${Math.ceil(wait / 3600)}h.` : '';
-    throw new MonidError(code, `provider returned HTTP ${code}.${hint}`);
+    throw new MonidError(code, `provider returned HTTP ${code}.${hint}`, typeof wait === 'number' ? wait : undefined);
   }
 }
 

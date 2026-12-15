@@ -74,3 +74,10 @@ export interface SendLog {
 }
 export const loadSendLog = (): SendLog => readJson<SendLog>('sendlog.json', { sends: [] });
 export const saveSendLog = (log: SendLog): void => writeJson('sendlog.json', log);
+
+/** provider name -> epoch ms until which it is rate limited (remembered between runs). */
+export const loadPaused = (): Record<string, number> => readJson<Record<string, number>>('provider-pause.json', {});
+export const savePaused = (p: Record<string, number>): void => writeJson('provider-pause.json', p);
+/** Where the next `find` continues in the search plan, so every run returns new people. */
+export const loadSearchOffset = (): number => readJson<{ offset: number }>('search-state.json', { offset: 0 }).offset;
+export const saveSearchOffset = (offset: number): void => writeJson('search-state.json', { offset });

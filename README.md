@@ -14,7 +14,7 @@ Nothing is sent without your explicit `send --yes`. Everything else is reversibl
 - **Dry run by default.** `send` only previews unless you add `--yes`.
 - **Warm-up:** 10/day in week 1, 20/day in week 2, then `DAILY_LIMIT` (default 30, which matches Monid's free email lookups).
 - **Verified emails only** (`REQUIRE_VERIFIED=true`). Unverified addresses are skipped.
-- Mon to Fri, inside `SEND_WINDOW`, random 90 to 240 s gaps, max 2 emails per company domain per day.
+- Random 90 to 240 s gaps between emails, max 2 emails per company domain per day. There is no send-hours restriction: send whenever you like.
 - **First emails are plain text: no links, no attachments.** They end with "Happy to send my CV if that would be useful." The CV link appears only in a follow-up (one link max) or when you reply to someone who asks.
 - **Draft checks:** every email must state it is remote, include an opt-out line, and may not mention a tool, cert or link that is not in `profile.json`. Failing LLM drafts fall back to a template.
 - Do-not-contact list (`mark <email> dnc`). Bounces are added automatically.

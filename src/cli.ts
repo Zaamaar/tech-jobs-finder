@@ -6,12 +6,13 @@ import { spawnSync } from 'node:child_process';
 import { Command } from 'commander';
 import { ROOT, loadMonidConfig, loadProfile, settings } from './config.js';
 import { Monid } from './monid.js';
-import { emailProviders, lookupEmails, searchPeople } from './find.js';
+import { emailProviders, lookupEmails, planSearches, searchPeople } from './find.js';
+import { emailTrusted } from './leads.js';
 import { normalizeLead, parseCsv } from './leads.js';
 import { draftLead, followUpDraft, validateDraft } from './draft.js';
 import { REGIONS, TITLES } from './queries.js';
-import { dailyAllowance, followUpDue, inSendWindow, localDateKey, runSend } from './send.js';
-import { addSuppression, loadLeads, loadSendLog, saveLeads, upsertLeads } from './store.js';
+import { dailyAllowance, followUpDue, localDateKey, runSend } from './send.js';
+import { addSuppression, loadLeads, loadPaused, loadSearchOffset, loadSendLog, saveLeads, savePaused, saveSearchOffset, upsertLeads } from './store.js';
 import type { Lead, Segment } from './types.js';
 
 const program = new Command().name('outreach').description('Find contacts, draft personalized emails, review, and send slowly from Gmail.');
@@ -43,7 +44,7 @@ program.command('doctor').description('Check that everything is configured (neve
   const llm = settings.llmProvider;
   ok(llm === 'none' || (llm === 'gemini' && !!settings.geminiKey) || (llm === 'groq' && !!settings.groqKey), `LLM_PROVIDER=${llm} has its key`, 'set GEMINI_API_KEY (or LLM_PROVIDER=none for templates)');
   ok(!!settings.gmailUser && !!settings.gmailPass, 'GMAIL_USER + GMAIL_APP_PASSWORD', 'see README step 4');
-  say(`\nDaily cap ${settings.dailyLimit}, window ${settings.sendWindow} ${settings.sendTimezone}, verified-only: ${settings.requireVerified}`);
+  say(`\nDaily cap ${settings.dailyLimit}, day boundary ${settings.sendTimezone}, verified-only: ${settings.requireVerified}`);
 });
 
 program.command('probe').argument('[query...]', 'what to look for, e.g. "linkedin people search"').description('Discover Monid endpoints, or inspect one: probe inspect <provider> <endpoint>').action(async (query: string[]) => {
@@ -55,26 +56,30 @@ program.command('probe').argument('[query...]', 'what to look for, e.g. "linkedi
   }
 });
 
-async function enrichStored(m: Monid, max: number): Promise<void> {
+async function enrichStored(m: Monid, max: number): Promise<{ lookups: number; found: number; trusted: number }> {
   const cfg = loadMonidConfig();
   const providers = emailProviders(cfg);
   if (!providers.length) throw new Error('monid.config.json has no email provider (copy monid.config.example.json).');
   const leads = loadLeads();
-  const need = leads.filter((l) => !l.email).length;
-  if (!need) { say('Every saved lead already has an email.'); return; }
-  const { lookups, found } = await lookupEmails(leads, providers, max, (p, e, i) => m.run(p, e, i), say);
+  const before = new Set(leads.filter((l) => !l.email).map((l) => l.id));
+  if (!before.size) return { lookups: 0, found: 0, trusted: 0 };
+  const paused = loadPaused();
+  const { lookups, found } = await lookupEmails(leads, providers, max, (p, e, i) => m.run(p, e, i), say, paused);
+  savePaused(paused);
   saveLeads(leads);
-  say(`\nEmail lookups: ${lookups} leads tried, ${found} emails found (${need - found} saved leads still have none).`);
+  const trusted = leads.filter((l) => before.has(l.id) && l.email && emailTrusted(l, settings.minEmailScore)).length;
+  return { lookups, found, trusted };
 }
 
 const balanceLine = async (m: Monid) => JSON.stringify((await m.balance().catch(() => ({})))?.balance ?? {});
 
-program.command('find').description('Search Monid for people (saved even without email), then look up emails')
+program.command('find').description('Search Monid for people (saved even without email), then look up emails, until you have enough usable ones')
   .option('-s, --segment <segment>', 'it-support | cloud-devops | recruiter | all', 'all')
   .option('-r, --region <region...>', 'regions in priority order (default: built-in list)')
   .option('--per-search <n>', 'people per search call (about $0.001 each)', '10')
-  .option('--max-search-calls <n>', 'cap on people-search calls this run', '6')
-  .option('--max-email-lookups <n>', 'cap on leads to look up emails for this run', '15')
+  .option('--max-search-calls <n>', 'cap on people-search calls this run', '8')
+  .option('--max-email-lookups <n>', 'cap on leads to look up emails for this run', '20')
+  .option('--target <n>', 'stop once this many new usable emails are found (0 = run all searches)', '8')
   .action(async (o) => {
     const cfg = loadMonidConfig();
     if (!cfg.people.provider || !cfg.people.endpoint) throw new Error('monid.config.json: "people" provider/endpoint not set');
@@ -82,21 +87,45 @@ program.command('find').description('Search Monid for people (saved even without
     say(`Monid balance before: ${await balanceLine(m)}`);
     const segs: Segment[] = o.segment === 'all' ? SEGMENTS : [o.segment];
     const regions: string[] = o.region ?? REGIONS;
-    const people = await searchPeople(cfg.people, segs, regions, { maxCalls: +o.maxSearchCalls, perSearch: +o.perSearch, industryFilter: settings.industryFilter }, (p, e, i) => m.run(p, e, i), say);
-    const { added, skipped } = upsertLeads(people);
-    say(`\n${people.length} people found. Saved ${added} new leads, ${skipped} already known.`);
-    await enrichStored(m, +o.maxEmailLookups);
+    const target = +o.target;
+    let offset = loadSearchOffset();
+    let calls = 0, returned = 0, saved = 0, lookups = 0, found = 0, trusted = 0;
+    while (calls < +o.maxSearchCalls && lookups < +o.maxEmailLookups && (target === 0 ? calls === 0 : trusted < target)) {
+      const chunk = target === 0 ? +o.maxSearchCalls : Math.min(2, +o.maxSearchCalls - calls);
+      const plan = planSearches(segs, regions, chunk, offset);
+      if (!plan.length) break;
+      offset = plan[plan.length - 1].i + 1;
+      saveSearchOffset(offset);
+      const r = await searchPeople(cfg.people, plan, { perSearch: +o.perSearch, industryFilter: settings.industryFilter }, (p, e, i) => m.run(p, e, i), say);
+      calls += plan.length;
+      returned += r.returned;
+      saved += upsertLeads(r.leads).added;
+      const e = await enrichStored(m, +o.maxEmailLookups - lookups);
+      lookups += e.lookups; found += e.found; trusted += e.trusted;
+      if (e.lookups === 0 && r.leads.length === 0) break;
+    }
+    say(`\nSummary: ${calls} searches → ${returned} people returned → ${saved} new tech/IT leads saved → ${found} emails found → ${trusted} usable (verified or score ≥ ${settings.minEmailScore}).`);
+    if (found) say(`Yield: ${Math.round((100 * found) / Math.max(1, lookups))}% of lookups found an email.`);
     say(`Monid balance after: ${await balanceLine(m)}`);
   });
 
 program.command('enrich').description('Look up emails for saved leads that have none (no new searching)')
-  .option('--max-email-lookups <n>', 'cap on leads to look up this run', '15')
+  .option('--max-email-lookups <n>', 'cap on leads to look up this run', '20')
   .action(async (o) => {
     const m = new Monid(settings.monidKey);
     say(`Monid balance before: ${await balanceLine(m)}`);
-    await enrichStored(m, +o.maxEmailLookups);
+    const e = await enrichStored(m, +o.maxEmailLookups);
+    say(`\nEmail lookups: ${e.lookups} leads tried, ${e.found} emails found, ${e.trusted} usable. Run again for more.`);
     say(`Monid balance after: ${await balanceLine(m)}`);
   });
+
+program.command('reset-drafts').description('Discard unsent drafts (drafted/approved) so they can be re-drafted with the latest wording').action(() => {
+  const leads = loadLeads();
+  let n = 0;
+  for (const l of leads) if (l.status === 'drafted' || l.status === 'approved') { l.status = 'new'; delete l.draft; n++; }
+  saveLeads(leads);
+  say(`${n} drafts discarded. Now run: npm run outreach -- draft`);
+});
 
 program.command('import <csv>').description('Import contacts from CSV (columns: name,title,company,email,linkedin,location; extras ignored)').action((csv: string) => {
   const rows = parseCsv(fs.readFileSync(csv, 'utf8'));
@@ -179,7 +208,7 @@ program.command('status').description('Pipeline overview and today\'s allowance'
   const today = localDateKey(now, settings.sendTimezone);
   const sentToday = log.sends.filter((x) => localDateKey(new Date(x.at), settings.sendTimezone) === today).length;
   say(`Leads: ${leads.length}  ${JSON.stringify(counts)}  (${leads.filter((l) => !l.email).length} still without email: npm run outreach -- enrich)`);
-  say(`Today: ${sentToday} sent of ${dailyAllowance(log.firstSendAt, now, settings.dailyLimit)} allowed. Window open now: ${inSendWindow(now, settings.sendWindow, settings.sendTimezone)}`);
+  say(`Today: ${sentToday} sent of ${dailyAllowance(log.firstSendAt, now, settings.dailyLimit)} allowed.`);
   const due = leads.filter((l) => l.status === 'sent' && followUpDue(l, now)).length;
   if (due) say(`${due} follow-ups due: npm run outreach -- draft --followups`);
   const seg = SEGMENTS.map((s) => `${s}: ${leads.filter((l) => l.segment === s).length}`).join('  ');

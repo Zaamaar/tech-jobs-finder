@@ -24,10 +24,11 @@ export interface MonidCfg {
 export const emailProviders = (c: MonidCfg): EmailProviderCfg[] => c.emails ?? (c.email ? [c.email] : []);
 
 /** Spread searches across regions and segments so a small cap is not spent entirely on one country. */
-export function planSearches(segs: Segment[], regions: string[], maxCalls: number): { segment: Segment; region: string; title: string }[] {
-  const plan: { segment: Segment; region: string; title: string }[] = [];
+export interface Search { segment: Segment; region: string; title: string; i: number }
+export function planSearches(segs: Segment[], regions: string[], maxCalls: number, offset = 0): Search[] {
+  const plan: Search[] = [];
   const seen = new Set<string>();
-  for (let i = 0; plan.length < maxCalls && i < maxCalls * 30 + 30; i++) {
+  for (let i = offset; plan.length < maxCalls && i < offset + maxCalls * 30 + 30; i++) {
     const region = regions[i % regions.length];
     const segment = segs[i % segs.length];
     const titles = TITLES[segment];
@@ -35,7 +36,7 @@ export function planSearches(segs: Segment[], regions: string[], maxCalls: numbe
     const key = `${region}|${segment}|${title}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    plan.push({ segment, region, title });
+    plan.push({ segment, region, title, i });
   }
   return plan;
 }
@@ -49,10 +50,11 @@ const prune = (o: unknown): unknown => {
   return o;
 };
 
-export async function searchPeople(cfg: MonidCfg['people'], segs: Segment[], regions: string[], opts: { maxCalls: number; perSearch: number; industryFilter: boolean }, run: RunFn, log: (s: string) => void): Promise<Lead[]> {
+export async function searchPeople(cfg: MonidCfg['people'], plan: Search[], opts: { perSearch: number; industryFilter: boolean }, run: RunFn, log: (s: string) => void): Promise<{ leads: Lead[]; returned: number }> {
   const found: Lead[] = [];
+  let returned = 0;
   let n = 0;
-  for (const { segment, region, title } of planSearches(segs, regions, opts.maxCalls)) {
+  for (const { segment, region, title } of plan) {
     n++;
     const vars = { query: `${title} ${region}`, title, location: region, limit: opts.perSearch };
     try {
@@ -60,6 +62,7 @@ export async function searchPeople(cfg: MonidCfg['people'], segs: Segment[], reg
       const all = extractItems(res).map((r) => normalizeLead(r, segment)).filter((l): l is Lead => !!l && !!l.company);
       const kept = opts.industryFilter ? all.filter((l) => isTechIndustry(l.industry, l.segment)) : all;
       for (const l of kept) l.location ??= region;
+      returned += all.length;
       log(`search ${n}: "${vars.query}" → ${all.length} people, ${kept.length} at tech/IT companies`);
       found.push(...kept);
     } catch (e) {
@@ -67,12 +70,19 @@ export async function searchPeople(cfg: MonidCfg['people'], segs: Segment[], reg
       if (e instanceof MonidError && e.status === 402) break;
     }
   }
-  return found;
+  return { leads: found, returned };
 }
 
 /** Look up emails for leads that have none. Tries providers in order; a rate-limited provider is skipped for the rest of the run. */
-export async function lookupEmails(leads: Lead[], cfgs: EmailProviderCfg[], max: number, run: RunFn, log: (s: string) => void): Promise<{ lookups: number; found: number }> {
+export async function lookupEmails(leads: Lead[], cfgs: EmailProviderCfg[], max: number, run: RunFn, log: (s: string) => void, paused: Record<string, number> = {}, now = Date.now()): Promise<{ lookups: number; found: number }> {
+  const keyOf = (c: EmailProviderCfg) => c.name ?? c.provider;
   const disabled = new Set<number>();
+  cfgs.forEach((c, i) => {
+    if ((paused[keyOf(c)] ?? 0) > now) {
+      disabled.add(i);
+      log(`${keyOf(c)}: paused for about ${Math.ceil((paused[keyOf(c)] - now) / 3_600_000)}h (earlier rate limit), skipping`);
+    }
+  });
   let lookups = 0;
   let found = 0;
   for (const l of leads) {
@@ -83,7 +93,8 @@ export async function lookupEmails(leads: Lead[], cfgs: EmailProviderCfg[], max:
       if (disabled.has(i)) continue;
       const c = cfgs[i];
       if (c.needs?.some((n) => (n === 'linkedin' ? !l.linkedin : !l.companyDomain))) continue;
-      const vars = { name: l.name, first: l.firstName, last: l.name.split(/\s+/).slice(1).join(' '), company: l.company, linkedin: l.linkedin ?? '', domain: l.companyDomain ?? '' };
+      const handle = l.linkedin?.match(/linkedin\.com\/in\/([^/?#]+)/i)?.[1] ?? '';
+      const vars = { name: l.name, first: l.firstName, last: l.name.split(/\s+/).slice(1).join(' '), company: l.company, linkedin: l.linkedin ?? '', domain: l.companyDomain ?? '', handle };
       const tpl = !l.linkedin && c.inputByName ? c.inputByName : c.input;
       try {
         const res = await run(c.provider, c.endpoint, prune(fillTemplate(tpl, vars)));
@@ -99,7 +110,10 @@ export async function lookupEmails(leads: Lead[], cfgs: EmailProviderCfg[], max:
         const st = e instanceof MonidError ? e.status : 0;
         log(`${c.name ?? c.provider}: ${(e as Error).message}`);
         if (st === 402) return { lookups, found };
-        if (st === 429) disabled.add(i);
+        if (st === 429) {
+          disabled.add(i);
+          paused[keyOf(c)] = now + ((e as MonidError).retryAfter ?? 6 * 3600) * 1000;
+        }
       }
     }
   }

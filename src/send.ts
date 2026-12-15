@@ -5,12 +5,6 @@ import { emailTrusted } from './leads.js';
 import { isSuppressed, loadLeads, loadSendLog, loadSuppression, saveLeads, saveSendLog } from './store.js';
 import type { Lead, Profile } from './types.js';
 
-export const parseWindow = (w: string): { start: number; end: number } => {
-  const m = w.match(/^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$/);
-  if (!m) throw new Error(`SEND_WINDOW "${w}" must look like 09:00-16:00`);
-  return { start: +m[1] * 60 + +m[2], end: +m[3] * 60 + +m[4] };
-};
-
 function partsIn(tz: string, now: Date) {
   const f = new Intl.DateTimeFormat('en-CA', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short' });
   return Object.fromEntries(f.formatToParts(now).map((p) => [p.type, p.value])) as Record<string, string>;
@@ -20,15 +14,6 @@ export const localDateKey = (now: Date, tz: string): string => {
   const p = partsIn(tz, now);
   return `${p.year}-${p.month}-${p.day}`;
 };
-
-/** Mon-Fri, inside the window, in the given timezone. */
-export function inSendWindow(now: Date, window: string, tz: string): boolean {
-  const p = partsIn(tz, now);
-  if (p.weekday === 'Sat' || p.weekday === 'Sun') return false;
-  const mins = +p.hour * 60 + +p.minute;
-  const { start, end } = parseWindow(window);
-  return mins >= start && mins < end;
-}
 
 /** Warm-up: 10/day in week 1, 20/day in week 2, then the configured cap. */
 export function dailyAllowance(firstSendAt: string | undefined, now: Date, cap: number): number {
@@ -76,10 +61,6 @@ export async function runSend(profile: Profile, opts: SendOptions): Promise<Send
   let budget = Math.min(allowance - sentToday.length, opts.limit ?? Infinity);
   const summary: SendSummary = { sent: 0, planned: 0, skipped: [] };
 
-  if (!opts.dryRun && !inSendWindow(now, settings.sendWindow, tz)) {
-    summary.stoppedBecause = `outside send window (${settings.sendWindow} ${tz}, Mon-Fri)`;
-    return summary;
-  }
   if (budget <= 0) {
     summary.stoppedBecause = `daily allowance reached (${sentToday.length}/${allowance} today)`;
     return summary;

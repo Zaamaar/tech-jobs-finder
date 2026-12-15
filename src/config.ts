@@ -31,9 +31,6 @@ export const settings = {
   get maxDelaySec() {
     return num(process.env.MAX_DELAY_SEC, 240);
   },
-  get sendWindow() {
-    return process.env.SEND_WINDOW ?? '09:00-16:00';
-  },
   get sendTimezone() {
     return process.env.SEND_TIMEZONE ?? 'Africa/Lagos';
   },

@@ -1,5 +1,5 @@
 {
-  "_help": "Verified against the live Monid API. outbound.dev: people search ~$0.001/person; email lookup $0.02 only when found. hunterio: $0.0245 only when found; returns a confidence score. Providers are tried in order; a rate-limited one is skipped for the rest of the run.",
+  "_help": "Verified against the live Monid API. outbound.dev: people search ~$0.001/person; email lookup $0.02 only when found. hunterio: $0.0245 only when found, returns a confidence score; uses domain, else company name, else LinkedIn handle. Providers are tried in order; a rate-limited one is paused (remembered between runs).",
   "people": {
     "provider": "outbound.dev",
     "endpoint": "/people/search",
@@ -25,12 +25,11 @@
       "name": "hunter",
       "provider": "hunterio",
       "endpoint": "/email-finder",
-      "needs": [
-        "domain"
-      ],
       "input": {
         "queryParams": {
           "domain": "{{domain}}",
+          "company": "{{company}}",
+          "linkedin_handle": "{{handle}}",
           "first_name": "{{first}}",
           "last_name": "{{last}}",
           "max_duration": 10

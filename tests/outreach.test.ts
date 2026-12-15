@@ -8,11 +8,10 @@ process.env.GMAIL_USER = 'me@gmail.com';
 process.env.MIN_DELAY_SEC = '0';
 process.env.MAX_DELAY_SEC = '0';
 process.env.SEND_TIMEZONE = 'Africa/Lagos';
-process.env.SEND_WINDOW = '09:00-16:00';
 
 const { normalizeLead, parseCsv, classifySegment } = await import('../src/leads.js');
-const { templateDraft, followUpDraft, validateDraft, draftLead, OPT_OUT } = await import('../src/draft.js');
-const { dailyAllowance, inSendWindow, runSend } = await import('../src/send.js');
+const { templateDraft, followUpDraft, validateDraft, draftLead } = await import('../src/draft.js');
+const { dailyAllowance, runSend } = await import('../src/send.js');
 const { upsertLeads, loadLeads, saveLeads, addSuppression } = await import('../src/store.js');
 const { fillTemplate, extractItems, findEmail, assertProviderOk, MonidError } = await import('../src/monid.js');
 const { planSearches, lookupEmails } = await import('../src/find.js');
@@ -74,12 +73,11 @@ describe('draft safety', () => {
       expect(validateDraft(templateDraft(l, profile), l, profile)).toEqual([]);
     }
   });
-  it('rejects invented tools, unknown links, missing opt-out, spam', () => {
+  it('rejects invented tools, links, spam', () => {
     const l = mk();
     const good = templateDraft(l, profile);
     expect(validateDraft({ ...good, body: good.body + ' I am CCNA certified.' }, l, profile).join()).toMatch(/ccna/i);
     expect(validateDraft({ ...good, body: good.body + ' See https://evil.example' }, l, profile).join()).toMatch(/no links/);
-    expect(validateDraft({ ...good, body: good.body.replace(OPT_OUT, '') }, l, profile).join()).toMatch(/opt-out/);
     expect(validateDraft({ ...good, subject: 'ACT NOW!!!' }, l, profile).join()).toMatch(/spammy/);
   });
   it('falls back to template when the LLM invents facts', async () => {
@@ -98,6 +96,7 @@ describe('draft safety', () => {
     const r = await draftLead(l, profile, { useLlm: true, llm: async () => ({ subject: 'Remote IT support roles at Acme', body }) });
     expect(r.draft.source).toBe('llm');
     expect(r.draft.body.startsWith('Hi Jane,')).toBe(true);
+    expect(r.draft.body).not.toMatch(/rather not hear|For context/i);
   });
 });
 
@@ -110,6 +109,13 @@ describe('first email format', () => {
       expect(d.body.trim().endsWith(`${profile.name}\nLinkedIn: ${profile.handles.linkedin}\nMedium: ${profile.handles.medium}`)).toBe(true);
       expect(validateDraft(d, mk({ title: t }), profile)).toEqual([]);
     }
+  });
+  it('has no opt-out line and uses a real proof point, not "For context"', () => {
+    const d = templateDraft(mk({ title: 'DevOps Manager' }), profile).body;
+    expect(d).not.toMatch(/rather not hear|For context/i);
+    expect(d).toMatch(/Recently, I added CloudWatch alarms and X-Ray tracing/);
+    expect(templateDraft(mk({ title: 'IT Support Manager' }), profile).body).toMatch(/Recently, I fixed an AWS permissions problem/);
+    expect(templateDraft(mk({ title: 'Technical Recruiter' }), profile).body).toMatch(/Recently, I've published ten technical write-ups on Medium/);
   });
   it('tailors the ask to the recipient role', () => {
     const a = templateDraft(mk({ title: 'IT Support Manager' }), profile).body;
@@ -137,11 +143,6 @@ describe('send limits', () => {
     expect(dailyAllowance('2026-01-01T10:00:00Z', now, 30)).toBe(30);
     expect(dailyAllowance('2026-01-01T10:00:00Z', now, 15)).toBe(15);
   });
-  it('only sends Mon-Fri inside the window (Lagos time)', () => {
-    expect(inSendWindow(new Date('2026-12-16T09:30:00Z'), '09:00-16:00', 'Africa/Lagos')).toBe(true); // Wed 10:30 WAT
-    expect(inSendWindow(new Date('2026-12-16T03:00:00Z'), '09:00-16:00', 'Africa/Lagos')).toBe(false);
-    expect(inSendWindow(new Date('2026-12-19T09:30:00Z'), '09:00-16:00', 'Africa/Lagos')).toBe(false); // Saturday
-  });
   it('dedupes and honours the do-not-contact list', () => {
     addSuppression('@blocked.com');
     expect(upsertLeads([mk(), mk(), mk({ email: 'x@blocked.com', name: 'X Y' })])).toEqual({ added: 1, skipped: 2 });
@@ -163,7 +164,7 @@ describe('send limits', () => {
     expect(transport.sendMail).not.toHaveBeenCalled();
     expect(loadLeads()[0].status).toBe('approved');
   });
-  it('sends, records, and enforces per-domain + verified + window rules', async () => {
+  it('sends, records, and enforces per-domain + verified rules', async () => {
     saveLeads([approved({}), approved({ name: 'Bo Lee', email: 'bo@acme.com' }), approved({ name: 'Cy Fox', email: 'cy@acme.com' }), approved({ name: 'Di Ray', email: 'di@other.com', email_status: 'found' })]);
     const transport = { sendMail: vi.fn().mockResolvedValue({ messageId: '<id@x>' }) };
     const s = await runSend(profile, { dryRun: false, now: wed, transport, sleep: async () => {} });
@@ -173,8 +174,9 @@ describe('send limits', () => {
     expect(loadLeads().filter((l) => l.status === 'sent')).toHaveLength(2);
     const again = await runSend(profile, { dryRun: false, now: wed, transport, sleep: async () => {} });
     expect(again.sent).toBe(0); // already sent are not re-sent
-    const closed = await runSend(profile, { dryRun: false, now: new Date('2026-12-16T22:00:00Z'), transport });
-    expect(closed.stoppedBecause).toMatch(/outside send window/);
+    // no send-hours restriction: a late-evening / weekend run is still allowed (the daily cap is what limits it)
+    const late = await runSend(profile, { dryRun: true, now: new Date('2026-12-19T22:00:00Z'), transport });
+    expect(late.stoppedBecause).toBeUndefined();
   });
   it('sends a due follow-up once, 7+ days after the first email', async () => {
     const l = approved({});
@@ -204,6 +206,25 @@ describe('send limits', () => {
 });
 
 describe('finding people and emails', () => {
+  it('continues the search plan from an offset so each run finds new people', () => {
+    const a = planSearches(['it-support', 'cloud-devops'], ['A', 'B', 'C'], 3, 0);
+    const b = planSearches(['it-support', 'cloud-devops'], ['A', 'B', 'C'], 3, a[a.length - 1].i + 1);
+    const key = (p: { region: string; segment: string; title: string }) => `${p.region}|${p.segment}|${p.title}`;
+    expect(b.some((x) => a.map(key).includes(key(x)))).toBe(false);
+  });
+  it('remembers a rate-limited provider between runs and skips it', async () => {
+    const l = mk({ name: 'Ann Lee', job_company_website: 'acme.com' }); delete l.email; delete l.emailStatus;
+    const paused: Record<string, number> = {};
+    const hits: string[] = [];
+    const run = async (p: string) => { hits.push(p); if (p === 'primary') throw new MonidError(429, 'limited', 3600); return { output: { data: { email: 'ann@acme.com', score: 90 } } }; };
+    const cfgs = [{ name: 'p', provider: 'primary', endpoint: '/x', input: {} }, { name: 'h', provider: 'hunter', endpoint: '/y', input: {} }];
+    await lookupEmails([l], cfgs, 5, run, () => {}, paused, 1_000_000);
+    expect(paused.p).toBe(1_000_000 + 3_600_000);
+    const l2 = mk({ name: 'Bo Ray' }); delete l2.email; delete l2.emailStatus;
+    hits.length = 0;
+    await lookupEmails([l2], cfgs, 5, run, () => {}, paused, 1_000_001);
+    expect(hits).toEqual(['hunter']); // primary not even tried
+  });
   it('spreads a small search cap across regions and segments', () => {
     const plan = planSearches(['it-support', 'cloud-devops', 'recruiter'], ['South Africa', 'United Arab Emirates', 'United Kingdom', 'Netherlands'], 4);
     expect(plan).toHaveLength(4);
