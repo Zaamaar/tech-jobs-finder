@@ -5,13 +5,14 @@ import path from 'node:path';
 
 process.env.OUTREACH_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'outreach-test-'));
 process.env.GMAIL_USER = 'me@gmail.com';
+process.env.REQUIRE_VERIFIED = 'false'; // tests must not depend on a local .env
 process.env.MIN_DELAY_SEC = '0';
 process.env.MAX_DELAY_SEC = '0';
 process.env.SEND_TIMEZONE = 'Africa/Lagos';
 
 const { normalizeLead, parseCsv, classifySegment } = await import('../src/leads.js');
 const { templateDraft, followUpDraft, validateDraft, draftLead } = await import('../src/draft.js');
-const { dailyAllowance, runSend } = await import('../src/send.js');
+const { runSend } = await import('../src/send.js');
 const { upsertLeads, loadLeads, saveLeads, addSuppression } = await import('../src/store.js');
 const { fillTemplate, extractItems, findEmail, assertProviderOk, MonidError } = await import('../src/monid.js');
 const { planSearches, lookupEmails } = await import('../src/find.js');
@@ -136,13 +137,6 @@ describe('first email format', () => {
 });
 
 describe('send limits', () => {
-  it('ramps 10 → 20 → cap', () => {
-    const now = new Date('2026-03-01T10:00:00Z');
-    expect(dailyAllowance(undefined, now, 30)).toBe(10);
-    expect(dailyAllowance('2026-02-20T10:00:00Z', now, 30)).toBe(20);
-    expect(dailyAllowance('2026-01-01T10:00:00Z', now, 30)).toBe(30);
-    expect(dailyAllowance('2026-01-01T10:00:00Z', now, 15)).toBe(15);
-  });
   it('dedupes and honours the do-not-contact list', () => {
     addSuppression('@blocked.com');
     expect(upsertLeads([mk(), mk(), mk({ email: 'x@blocked.com', name: 'X Y' })])).toEqual({ added: 1, skipped: 2 });
@@ -164,19 +158,34 @@ describe('send limits', () => {
     expect(transport.sendMail).not.toHaveBeenCalled();
     expect(loadLeads()[0].status).toBe('approved');
   });
-  it('sends, records, and enforces per-domain + verified rules', async () => {
+  it('sends everyone approved (no per-company or daily limits), records it, never re-sends', async () => {
     saveLeads([approved({}), approved({ name: 'Bo Lee', email: 'bo@acme.com' }), approved({ name: 'Cy Fox', email: 'cy@acme.com' }), approved({ name: 'Di Ray', email: 'di@other.com', email_status: 'found' })]);
     const transport = { sendMail: vi.fn().mockResolvedValue({ messageId: '<id@x>' }) };
     const s = await runSend(profile, { dryRun: false, now: wed, transport, sleep: async () => {} });
-    expect(s.sent).toBe(2); // 2 per domain cap; third acme skipped; unverified skipped
-    expect(s.skipped.map((k) => k.reason).join('|')).toMatch(/already 2 emails to acme.com/);
-    expect(s.skipped.map((k) => k.reason).join('|')).toMatch(/not verified/);
-    expect(loadLeads().filter((l) => l.status === 'sent')).toHaveLength(2);
+    expect(s.skipped).toEqual([]);
+    expect(s.sent).toBe(4);
+    expect(loadLeads().filter((l) => l.status === 'sent')).toHaveLength(4);
     const again = await runSend(profile, { dryRun: false, now: wed, transport, sleep: async () => {} });
     expect(again.sent).toBe(0); // already sent are not re-sent
-    // no send-hours restriction: a late-evening / weekend run is still allowed (the daily cap is what limits it)
+    // no send-hours restriction either
     const late = await runSend(profile, { dryRun: true, now: new Date('2026-12-19T22:00:00Z'), transport });
     expect(late.stoppedBecause).toBeUndefined();
+  });
+  it('REQUIRE_VERIFIED=true skips low-confidence guessed addresses', async () => {
+    process.env.REQUIRE_VERIFIED = 'true';
+    try {
+      const guessed = approved({ name: 'Di Ray', email: 'di@other.com', email_status: 'found' });
+      guessed.emailScore = 70;
+      const good = approved({ name: 'Ed Fay', email: 'ed@other2.com', email_status: 'found' });
+      good.emailScore = 95;
+      saveLeads([guessed, good, approved({})]);
+      const transport = { sendMail: vi.fn().mockResolvedValue({ messageId: '<id@x>' }) };
+      const s = await runSend(profile, { dryRun: false, now: wed, transport, sleep: async () => {} });
+      expect(s.sent).toBe(2);
+      expect(s.skipped.map((k) => k.reason).join('|')).toMatch(/not verified/);
+    } finally {
+      delete process.env.REQUIRE_VERIFIED;
+    }
   });
   it('sends a due follow-up once, 7+ days after the first email', async () => {
     const l = approved({});
@@ -189,11 +198,13 @@ describe('send limits', () => {
     expect(loadLeads()[0].status).toBe('followup-sent');
     expect((await runSend(profile, { dryRun: false, now: wed, transport, sleep: async () => {} })).sent).toBe(0);
   });
-  it('respects the week-1 allowance of 10', async () => {
-    saveLeads(Array.from({ length: 15 }, (_, i) => approved({ name: `P${i} Q`, email: `p${i}@d${i}.com` })));
+  it('has no daily cap: sends every approved lead, and --limit still works', async () => {
+    saveLeads(Array.from({ length: 25 }, (_, i) => approved({ name: `P${i} Q`, email: `p${i}@d${i % 3}.com` })));
     const transport = { sendMail: vi.fn().mockResolvedValue({ messageId: '<m>' }) };
-    const s = await runSend(profile, { dryRun: false, now: wed, transport, sleep: async () => {} });
-    expect(s.sent).toBe(10);
+    const first = await runSend(profile, { dryRun: false, now: wed, transport, sleep: async () => {}, limit: 5 });
+    expect(first.sent).toBe(5);
+    const rest = await runSend(profile, { dryRun: false, now: wed, transport, sleep: async () => {} });
+    expect(rest.sent).toBe(20); // many to the same domains, beyond 10/day: nothing blocks them
   });
   it('stops on an SMTP failure instead of hammering', async () => {
     saveLeads([approved({}), approved({ name: 'Bo Lee', email: 'bo@other.com' })]);

@@ -12,9 +12,9 @@ Nothing is sent without your explicit `send --yes`. Everything else is reversibl
 
 ## Safety rules built in
 - **Dry run by default.** `send` only previews unless you add `--yes`.
-- **Warm-up:** 10/day in week 1, 20/day in week 2, then `DAILY_LIMIT` (default 30, which matches Monid's free email lookups).
-- **Verified emails only** (`REQUIRE_VERIFIED=true`). Unverified addresses are skipped.
-- Random 90 to 240 s gaps between emails, max 2 emails per company domain per day. There is no send-hours restriction: send whenever you like.
+- **No send caps.** Every approved email is sent; only a random 90 to 240 s pause between emails is kept. (Gmail itself limits regular accounts to roughly 500 emails a day.)
+- Optional: `REQUIRE_VERIFIED=true` skips guessed addresses scoring below `MIN_EMAIL_SCORE` (off by default).
+- No send-hours restriction: send whenever you like.
 - **First emails are plain text: no links, no attachments.** They end with "Happy to send my CV if that would be useful." The CV link appears only in a follow-up (one link max) or when you reply to someone who asks.
 - **Draft checks:** every email must state it is remote, include an opt-out line, and may not mention a tool, cert or link that is not in `profile.json`. Failing LLM drafts fall back to a template.
 - Do-not-contact list (`mark <email> dnc`). Bounces are added automatically.

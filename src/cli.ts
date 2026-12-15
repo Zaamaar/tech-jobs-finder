@@ -11,7 +11,7 @@ import { emailTrusted } from './leads.js';
 import { normalizeLead, parseCsv } from './leads.js';
 import { draftLead, followUpDraft, validateDraft } from './draft.js';
 import { REGIONS, TITLES } from './queries.js';
-import { dailyAllowance, followUpDue, localDateKey, runSend } from './send.js';
+import { followUpDue, localDateKey, runSend } from './send.js';
 import { addSuppression, loadLeads, loadPaused, loadSearchOffset, loadSendLog, saveLeads, savePaused, saveSearchOffset, upsertLeads } from './store.js';
 import type { Lead, Segment } from './types.js';
 
@@ -44,7 +44,7 @@ program.command('doctor').description('Check that everything is configured (neve
   const llm = settings.llmProvider;
   ok(llm === 'none' || (llm === 'gemini' && !!settings.geminiKey) || (llm === 'groq' && !!settings.groqKey), `LLM_PROVIDER=${llm} has its key`, 'set GEMINI_API_KEY (or LLM_PROVIDER=none for templates)');
   ok(!!settings.gmailUser && !!settings.gmailPass, 'GMAIL_USER + GMAIL_APP_PASSWORD', 'see README step 4');
-  say(`\nDaily cap ${settings.dailyLimit}, day boundary ${settings.sendTimezone}, verified-only: ${settings.requireVerified}`);
+  say(`\nNo send caps. Pause between emails ${settings.minDelaySec}-${settings.maxDelaySec}s. Verified-only: ${settings.requireVerified}`);
 });
 
 program.command('probe').argument('[query...]', 'what to look for, e.g. "linkedin people search"').description('Discover Monid endpoints, or inspect one: probe inspect <provider> <endpoint>').action(async (query: string[]) => {
@@ -132,7 +132,7 @@ program.command('import <csv>').description('Import contacts from CSV (columns: 
   const leads = rows.map((r) => normalizeLead({ ...r, email_status: r.email_status ?? 'found' })).filter((l): l is Lead => !!l && !!l.email);
   const { added, skipped } = upsertLeads(leads);
   say(`${rows.length} rows → ${leads.length} usable (need name + email). Saved ${added} new, ${skipped} duplicates/suppressed.`);
-  say('Note: CSV emails are marked "found", not "verified". Send only works on verified unless REQUIRE_VERIFIED=false.');
+  say('Note: CSV emails are marked "found", not "verified". They are still sent unless you set REQUIRE_VERIFIED=true.');
 });
 
 program.command('draft').description('Write a personalized draft for every new lead')
@@ -199,7 +199,7 @@ program.command('send').description('Preview (default) or send approved emails s
   if (!o.yes) say('\nThis was a dry run. Add --yes to send for real.');
 });
 
-program.command('status').description('Pipeline overview and today\'s allowance').action(() => {
+program.command('status').description('Pipeline overview').action(() => {
   const leads = loadLeads();
   const counts: Record<string, number> = {};
   for (const l of leads) counts[l.status] = (counts[l.status] ?? 0) + 1;
@@ -208,7 +208,7 @@ program.command('status').description('Pipeline overview and today\'s allowance'
   const today = localDateKey(now, settings.sendTimezone);
   const sentToday = log.sends.filter((x) => localDateKey(new Date(x.at), settings.sendTimezone) === today).length;
   say(`Leads: ${leads.length}  ${JSON.stringify(counts)}  (${leads.filter((l) => !l.email).length} still without email: npm run outreach -- enrich)`);
-  say(`Today: ${sentToday} sent of ${dailyAllowance(log.firstSendAt, now, settings.dailyLimit)} allowed.`);
+  say(`Sent today: ${sentToday}`);
   const due = leads.filter((l) => l.status === 'sent' && followUpDue(l, now)).length;
   if (due) say(`${due} follow-ups due: npm run outreach -- draft --followups`);
   const seg = SEGMENTS.map((s) => `${s}: ${leads.filter((l) => l.segment === s).length}`).join('  ');

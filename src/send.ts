@@ -15,13 +15,6 @@ export const localDateKey = (now: Date, tz: string): string => {
   return `${p.year}-${p.month}-${p.day}`;
 };
 
-/** Warm-up: 10/day in week 1, 20/day in week 2, then the configured cap. */
-export function dailyAllowance(firstSendAt: string | undefined, now: Date, cap: number): number {
-  const days = firstSendAt ? Math.floor((now.getTime() - new Date(firstSendAt).getTime()) / 86_400_000) : 0;
-  const ramp = days < 7 ? 10 : days < 14 ? 20 : cap;
-  return Math.min(ramp, cap);
-}
-
 export interface Transport {
   sendMail(o: Record<string, unknown>): Promise<{ messageId: string }>;
 }
@@ -46,7 +39,6 @@ export interface SendSummary {
   stoppedBecause?: string;
 }
 
-const domainOf = (e: string) => e.split('@')[1]?.toLowerCase() ?? '';
 
 export async function runSend(profile: Profile, opts: SendOptions): Promise<SendSummary> {
   const clock = () => opts.now ?? new Date(); // real clock unless a fixed one is injected (tests)
@@ -54,22 +46,12 @@ export async function runSend(profile: Profile, opts: SendOptions): Promise<Send
   const log = opts.log ?? (() => {});
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const sendLog = loadSendLog();
-  const tz = settings.sendTimezone;
-  const today = localDateKey(now, tz);
-  const sentToday = sendLog.sends.filter((s) => localDateKey(new Date(s.at), tz) === today);
-  const allowance = dailyAllowance(sendLog.firstSendAt, now, settings.dailyLimit);
-  let budget = Math.min(allowance - sentToday.length, opts.limit ?? Infinity);
+  let budget = opts.limit ?? Infinity; // no daily cap: only an explicit --limit stops a run early
   const summary: SendSummary = { sent: 0, planned: 0, skipped: [] };
 
-  if (budget <= 0) {
-    summary.stoppedBecause = `daily allowance reached (${sentToday.length}/${allowance} today)`;
-    return summary;
-  }
 
   const leads = loadLeads();
   const suppression = loadSuppression();
-  const perDomain = new Map<string, number>();
-  for (const s of sentToday) perDomain.set(domainOf(s.to), (perDomain.get(domainOf(s.to)) ?? 0) + 1);
 
   const queue = leads.filter((l) => l.status === 'approved' || (l.status === 'sent' && l.followUp && !l.followUpSentAt && followUpDue(l, now)));
   const transport = opts.dryRun ? undefined : (opts.transport ?? gmailTransport());
@@ -84,13 +66,10 @@ export async function runSend(profile: Profile, opts: SendOptions): Promise<Send
     if (settings.requireVerified && !emailTrusted(lead, settings.minEmailScore)) { skip(`email not verified and provider score below ${settings.minEmailScore}`); continue; }
     const issues = validateDraft(draft, lead, profile, isFollowUp ? 'followup' : 'first');
     if (issues.length) { skip('draft failed checks: ' + issues.join('; ')); continue; }
-    const dom = domainOf(lead.email);
-    if ((perDomain.get(dom) ?? 0) >= settings.maxPerDomainPerDay) { skip(`already ${settings.maxPerDomainPerDay} emails to ${dom} today`); continue; }
 
     summary.planned++;
     if (opts.dryRun) {
       log(`[dry-run] would send ${isFollowUp ? 'follow-up' : 'email'} to ${lead.name} <${lead.email}>`);
-      perDomain.set(dom, (perDomain.get(dom) ?? 0) + 1);
       budget--;
       continue;
     }
@@ -110,7 +89,6 @@ export async function runSend(profile: Profile, opts: SendOptions): Promise<Send
       sendLog.sends.push({ leadId: lead.id, at, to: lead.email, messageId: info.messageId, kind: isFollowUp ? 'followup' : 'first' });
       saveLeads(leads);
       saveSendLog(sendLog);
-      perDomain.set(dom, (perDomain.get(dom) ?? 0) + 1);
       summary.sent++;
       budget--;
       log(`sent to ${lead.name} <${lead.email}>`);

@@ -22,9 +22,6 @@ export const settings = {
   get dataDir() {
     return process.env.OUTREACH_DATA_DIR ?? path.join(ROOT, 'data');
   },
-  get dailyLimit() {
-    return num(process.env.DAILY_LIMIT, 30);
-  },
   get minDelaySec() {
     return num(process.env.MIN_DELAY_SEC, 90);
   },
@@ -34,9 +31,6 @@ export const settings = {
   get sendTimezone() {
     return process.env.SEND_TIMEZONE ?? 'Africa/Lagos';
   },
-  get maxPerDomainPerDay() {
-    return num(process.env.MAX_PER_DOMAIN_PER_DAY, 2);
-  },
   get minEmailScore() {
     return num(process.env.MIN_EMAIL_SCORE, 85);
   },
@@ -44,7 +38,7 @@ export const settings = {
     return (process.env.INDUSTRY_FILTER ?? 'true').toLowerCase() !== 'false';
   },
   get requireVerified() {
-    return (process.env.REQUIRE_VERIFIED ?? 'true').toLowerCase() !== 'false';
+    return (process.env.REQUIRE_VERIFIED ?? 'false').toLowerCase() === 'true';
   },
   get gmailUser() {
     return process.env.GMAIL_USER ?? '';
