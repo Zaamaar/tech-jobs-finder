@@ -49,6 +49,9 @@ export const settings = {
   get monidKey() {
     return process.env.MONID_API_KEY ?? '';
   },
+  get hunterKey() {
+    return (process.env.HUNTER_API_KEY ?? '').trim();
+  },
   get llmProvider() {
     return (process.env.LLM_PROVIDER ?? 'none').toLowerCase();
   },

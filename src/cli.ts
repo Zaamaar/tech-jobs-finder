@@ -8,6 +8,7 @@ import { ROOT, loadMonidConfig, loadProfile, settings } from './config.js';
 import { Monid } from './monid.js';
 import { emailProviders, lookupEmails, peopleProviders, planSearches, searchPeople } from './find.js';
 import { emailTrusted } from './leads.js';
+import { hunterCredits, makeHunterFinder } from './hunter.js';
 import { guessAndVerify, lastSmtpNote, makeSmtpVerifier } from './smtpcheck.js';
 import { normalizeLead, parseCsv } from './leads.js';
 import { draftLead, followUpDraft, validateDraft } from './draft.js';
@@ -40,6 +41,7 @@ program.command('doctor').description('Check that everything is configured (neve
   let profileOk = false;
   try { const p = loadProfile(); profileOk = true; ok(!!p.links.cv, 'profile.links.cv (only used in follow-ups and replies; first emails have no links)', 'host your CV (portfolio/Drive) and add the URL'); } catch (e) { ok(false, 'profile.json', (e as Error).message); }
   ok(profileOk, 'profile.json readable');
+  ok(!!settings.hunterKey, 'HUNTER_API_KEY (optional: free ~50 lookups a month, used before paid Monid lookups)', 'sign up at hunter.io, copy the API key');
   ok(!!settings.monidKey, 'MONID_API_KEY', 'create at app.monid.ai/access/api-keys');
   ok(fs.existsSync(path.join(ROOT, 'monid.config.json')), 'monid.config.json', 'npm run outreach -- init');
   const llm = settings.llmProvider;
@@ -73,7 +75,7 @@ async function enrichStored(m: Monid, max: number): Promise<{ lookups: number; f
     saveLeads(leads);
   }
   const paused = loadPaused();
-  const r = await lookupEmails(leads, providers, max, (p, e, i) => m.run(p, e, i), say, paused);
+  const r = await lookupEmails(leads, providers, max, (p, e, i) => m.run(p, e, i), say, paused, Date.now(), settings.hunterKey ? makeHunterFinder(settings.hunterKey) : undefined);
   const lookups = r.lookups;
   const found = r.found + freeFound;
   savePaused(paused);
@@ -127,6 +129,7 @@ program.command('enrich').description('Look up emails for saved leads that have 
   .action(async (o) => {
     const m = new Monid(settings.monidKey);
     say(`Monid balance before: ${await balanceLine(m)}`);
+    if (settings.hunterKey) say(`Hunter credits: ${await hunterCredits(settings.hunterKey).catch((e) => (e as Error).message)}`);
     const e = await enrichStored(m, +o.maxEmailLookups);
     say(`\nEmail lookups: ${e.lookups} leads tried, ${e.found} emails found, ${e.trusted} usable. Run again for more.`);
     say(`Monid balance after: ${await balanceLine(m)}`);

@@ -1,3 +1,4 @@
+import { HunterError, type DirectFind } from './hunter.js';
 import { MonidError, extractItems, fillTemplate, findEmail } from './monid.js';
 import { isTechIndustry, normalizeLead } from './leads.js';
 import { TITLES } from './queries.js';
@@ -111,7 +112,8 @@ export async function searchPeople(
 }
 
 /** Look up emails for leads that have none. Tries providers in order; a rate-limited provider is skipped for the rest of the run. */
-export async function lookupEmails(leads: Lead[], cfgs: EmailProviderCfg[], max: number, run: RunFn, log: (s: string) => void, paused: Record<string, number> = {}, now = Date.now()): Promise<{ lookups: number; found: number }> {
+export async function lookupEmails(leads: Lead[], cfgs: EmailProviderCfg[], max: number, run: RunFn, log: (s: string) => void, paused: Record<string, number> = {}, now = Date.now(), direct?: DirectFind): Promise<{ lookups: number; found: number }> {
+  let directOn = !!direct && (paused.hunter ?? 0) <= now;
   const keyOf = (c: EmailProviderCfg) => c.name ?? c.provider;
   const disabled = new Set<number>();
   cfgs.forEach((c, i) => {
@@ -124,11 +126,22 @@ export async function lookupEmails(leads: Lead[], cfgs: EmailProviderCfg[], max:
   let found = 0;
   for (const l of leads) {
     if (l.email) continue;
-    if (lookups >= max || disabled.size >= cfgs.length) break;
+    if (lookups >= max || (disabled.size >= cfgs.length && !directOn)) break;
     lookups++;
+    if (directOn && direct) {
+      try {
+        const r = await direct(l);
+        if (r) { l.email = r.email; l.emailStatus = r.verified ? 'verified' : 'found'; l.emailScore = r.score; found++; continue; }
+      } catch (e) {
+        const st = e instanceof HunterError ? e.status : 0;
+        log(`hunter: ${(e as Error).message}`);
+        if (st === 401 || st === 403 || st === 429) { directOn = false; paused.hunter = now + (st === 429 ? 6 * 3600_000 : 24 * 3600_000); log('hunter: paused (free credits used up or key problem); falling back to Monid'); }
+      }
+    }
     for (let i = 0; i < cfgs.length; i++) {
       if (disabled.has(i)) continue;
       const c = cfgs[i];
+      if (directOn && c.provider === 'hunterio') continue; // already tried Hunter directly, free
       if (c.needs?.some((n) => (n === 'linkedin' ? !l.linkedin : !l.companyDomain))) continue;
       const handle = l.linkedin?.match(/linkedin\.com\/in\/([^/?#]+)/i)?.[1] ?? '';
       const vars = { name: l.name, first: l.firstName, last: l.name.split(/\s+/).slice(1).join(' '), company: l.company, linkedin: l.linkedin ?? '', domain: l.companyDomain ?? '', handle };

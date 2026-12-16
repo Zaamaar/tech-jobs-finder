@@ -401,3 +401,34 @@ describe('smtp verifier against a fake server', () => {
     a.close(); b.close();
   });
 });
+
+import { makeHunterFinder } from '../src/hunter.js';
+
+describe('direct hunter', () => {
+  const lead = { id: 'x', name: 'Ann Lee', firstName: 'Ann', company: 'Acme', companyDomain: 'acme.com', status: 'new' } as Lead;
+  const resp = (status: number, body: unknown) => ({ ok: status < 400, status, statusText: 'x', json: async () => body }) as unknown as Response;
+  it('parses an email, sends the key in a header, uses the domain', async () => {
+    let url = '', hdr: any;
+    const f = makeHunterFinder('KEY', (async (u: any, init: any) => { url = String(u); hdr = init.headers; return resp(200, { data: { email: 'Ann.Lee@acme.com', score: 91, verification: { status: 'accept_all' } } }); }) as any);
+    expect(await f(lead)).toEqual({ email: 'ann.lee@acme.com', score: 91, verified: false });
+    expect(url).toContain('domain=acme.com'); expect(url).toContain('last_name=Lee'); expect(url).not.toContain('KEY'); expect(hdr['X-API-KEY']).toBe('KEY');
+  });
+  it('returns null when nothing is found and throws on rate limit', async () => {
+    expect(await makeHunterFinder('K', (async () => resp(200, { data: { email: null } })) as any)(lead)).toBeNull();
+    await expect(makeHunterFinder('K', (async () => resp(429, { errors: [{ details: 'limit' }] })) as any)(lead)).rejects.toMatchObject({ status: 429 });
+  });
+  it('lookupEmails uses hunter first, skips paid hunterio, pauses on 429 then falls back', async () => {
+    const leads = [{ ...lead, id: '1' }, { ...lead, id: '2', name: 'Bo Ray', firstName: 'Bo' }] as Lead[];
+    let n = 0;
+    const direct = async (): Promise<any> => { if (++n === 1) return { email: 'a@acme.com', score: 90, verified: false }; const { HunterError } = await import('../src/hunter.js'); throw new HunterError(429, 'limit'); };
+    const paid: string[] = [];
+    const cfgs = [{ provider: 'hunterio', endpoint: '/e', input: {} }, { provider: 'other', endpoint: '/e', input: {} }] as any;
+    const paused: Record<string, number> = {};
+    const r = await lookupEmails(leads, cfgs, 10, async (p) => { paid.push(p); return { output: { email: 'b@acme.com', score: 88 } }; }, () => {}, paused, Date.now(), direct);
+    expect(leads[0].email).toBe('a@acme.com');
+    expect(leads[1].email).toBe('b@acme.com');
+    expect(paid).toEqual(['hunterio']);
+    expect(paused.hunter).toBeGreaterThan(Date.now());
+    expect(r.found).toBe(2);
+  });
+});
