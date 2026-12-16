@@ -65,7 +65,7 @@ async function enrichStored(m: Monid, max: number): Promise<{ lookups: number; f
   const before = new Set(leads.filter((l) => !l.email).map((l) => l.id));
   if (!before.size) return { lookups: 0, found: 0, trusted: 0 };
   let freeFound = 0;
-  if (process.env.GUESS_EMAILS !== 'false') {
+  if (process.env.GUESS_EMAILS === 'true') {
     const verify = makeSmtpVerifier({ from: settings.gmailUser || 'check@example.com' });
     const g = await guessAndVerify(leads, verify, 200, say);
     freeFound = g.found;
