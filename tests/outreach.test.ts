@@ -365,7 +365,7 @@ describe('free mailbox check', () => {
     const leads = [mk('Ann Lee', 'good.com'), mk('Bob Ray', 'catch.com'), mk('Cy Day', 'catch.com'), mk('Di Fox', 'good.com')];
     const calls: string[] = [];
     const verify = async (e: string) => { calls.push(e); return e.endsWith('@catch.com') ? 'catchall' as const : e === 'ann.lee@good.com' || e === 'dilox@good.com' ? 'valid' as const : 'invalid' as const; };
-    const r = await guessAndVerify(leads, verify, 50, () => {});
+    const r = await guessAndVerify(leads, verify, 50, () => {}, 4, 1);
     expect(leads[0].email).toBe('ann.lee@good.com');
     expect(leads[0].emailStatus).toBe('verified');
     expect(leads[1].email).toBeUndefined();

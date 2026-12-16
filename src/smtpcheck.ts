@@ -80,7 +80,7 @@ const domainCache = new Map<string, { mx: string[]; catchall?: boolean }>();
 
 /** Real verifier. Probes the address plus a random one on the same domain to detect catch-all servers. */
 export function makeSmtpVerifier(opts: { from: string; helo?: string; timeoutMs?: number; port?: number; mx?: string } ): SmtpVerify {
-  const timeoutMs = opts.timeoutMs ?? 12_000;
+  const timeoutMs = opts.timeoutMs ?? 8_000;
   const helo = opts.helo ?? 'mail.local';
   return async (email) => {
     const domain = email.split('@')[1]?.toLowerCase();
@@ -127,28 +127,34 @@ export function guessEmails(first: string, last: string, domain: string): string
   return [...new Set(local)].map((x) => `${x}@${d}`);
 }
 
-/** Try patterns for each lead with a domain and no email; keep only confirmed-valid addresses. Free (no Monid spend). */
+/** Try patterns for each lead with a domain and no email; keep only confirmed-valid addresses. Free (no Monid spend). Runs several people in parallel. */
 export async function guessAndVerify(
-  leads: Lead[], verify: SmtpVerify, max: number, log: (s: string) => void, maxPatterns = 4,
+  leads: Lead[], verify: SmtpVerify, max: number, log: (s: string) => void, maxPatterns = 4, concurrency = 6,
 ): Promise<{ tried: number; found: number; catchall: number; unknown: number }> {
   const stat = { tried: 0, found: 0, catchall: 0, unknown: 0 };
   const catchallDomains = new Set<string>();
   const unknownByDomain = new Map<string, number>();
-  for (const l of leads) {
-    if (l.email || !l.companyDomain || stat.tried >= max) continue;
-    const domain = l.companyDomain.toLowerCase();
-    if (catchallDomains.has(domain)) continue;
-    if ((unknownByDomain.get(domain) ?? 0) >= 2) continue; // server won't talk to us; stop hammering it
+  const queue = leads.filter((l) => !l.email && l.companyDomain).slice(0, max);
+  let done = 0;
+  const one = async (l: Lead) => {
+    const domain = l.companyDomain!.toLowerCase().replace(/^www\./, '');
+    const tag = () => `[${++done}/${queue.length}] ${l.name} @ ${domain}`;
+    if (catchallDomains.has(domain)) { log(`${tag()}: catch-all domain, skipped`); return; }
+    if ((unknownByDomain.get(domain) ?? 0) >= 2) { log(`${tag()}: server not answering, skipped`); return; }
     const last = l.name.split(/\s+/).slice(1).join(' ');
     const guesses = guessEmails(l.firstName || l.name.split(/\s+/)[0], last.split(/\s+/).pop() ?? '', domain).slice(0, maxPatterns);
-    if (!guesses.length) continue;
+    if (!guesses.length) { log(`${tag()}: no usable name/domain, skipped`); return; }
     stat.tried++;
+    let outcome = 'none of the guesses exist';
     for (const g of guesses) {
       const r = await verify(g);
-      if (r === 'valid') { l.email = g; l.emailStatus = 'verified'; l.emailScore = 100; stat.found++; log(`  ✓ ${l.name} → ${g}`); break; }
-      if (r === 'catchall') { catchallDomains.add(domain); stat.catchall++; break; }
-      if (r === 'unknown') { unknownByDomain.set(domain, (unknownByDomain.get(domain) ?? 0) + 1); stat.unknown++; break; }
+      if (r === 'valid') { l.email = g; l.emailStatus = 'verified'; l.emailScore = 100; stat.found++; outcome = `✓ ${g}`; break; }
+      if (r === 'catchall') { catchallDomains.add(domain); stat.catchall++; outcome = 'catch-all domain, cannot tell'; break; }
+      if (r === 'unknown') { unknownByDomain.set(domain, (unknownByDomain.get(domain) ?? 0) + 1); stat.unknown++; outcome = `unreachable (${lastSmtpNote || 'no answer'})`; break; }
     }
-  }
+    log(`${tag()}: ${outcome}`);
+  };
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async () => { while (i < queue.length) await one(queue[i++]); }));
   return stat;
 }
