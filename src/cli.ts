@@ -8,6 +8,7 @@ import { ROOT, loadMonidConfig, loadProfile, settings } from './config.js';
 import { Monid } from './monid.js';
 import { emailProviders, lookupEmails, peopleProviders, planSearches, searchPeople } from './find.js';
 import { emailTrusted } from './leads.js';
+import { guessAndVerify, makeSmtpVerifier } from './smtpcheck.js';
 import { normalizeLead, parseCsv } from './leads.js';
 import { draftLead, followUpDraft, validateDraft } from './draft.js';
 import { REGIONS, TITLES } from './queries.js';
@@ -63,8 +64,18 @@ async function enrichStored(m: Monid, max: number): Promise<{ lookups: number; f
   const leads = loadLeads();
   const before = new Set(leads.filter((l) => !l.email).map((l) => l.id));
   if (!before.size) return { lookups: 0, found: 0, trusted: 0 };
+  let freeFound = 0;
+  if (process.env.GUESS_EMAILS !== 'false') {
+    const verify = makeSmtpVerifier({ from: settings.gmailUser || 'check@example.com' });
+    const g = await guessAndVerify(leads, verify, 200, say);
+    freeFound = g.found;
+    say(`Free check: ${g.tried} people tried → ${g.found} confirmed, ${g.catchall} catch-all domains skipped, ${g.unknown} unreachable.`);
+    saveLeads(leads);
+  }
   const paused = loadPaused();
-  const { lookups, found } = await lookupEmails(leads, providers, max, (p, e, i) => m.run(p, e, i), say, paused);
+  const r = await lookupEmails(leads, providers, max, (p, e, i) => m.run(p, e, i), say, paused);
+  const lookups = r.lookups;
+  const found = r.found + freeFound;
   savePaused(paused);
   saveLeads(leads);
   const trusted = leads.filter((l) => before.has(l.id) && l.email && emailTrusted(l, settings.minEmailScore)).length;
@@ -120,6 +131,11 @@ program.command('enrich').description('Look up emails for saved leads that have 
     say(`\nEmail lookups: ${e.lookups} leads tried, ${e.found} emails found, ${e.trusted} usable. Run again for more.`);
     say(`Monid balance after: ${await balanceLine(m)}`);
   });
+
+program.command('check <email>').description('Free mailbox check: does this address exist? (needs outbound port 25)').action(async (email: string) => {
+  const r = await makeSmtpVerifier({ from: settings.gmailUser || 'check@example.com' })(email);
+  say(`${email}: ${r}${r === 'valid' ? ' (mailbox exists, domain is not catch-all)' : r === 'catchall' ? ' (server accepts anything, cannot tell)' : r === 'invalid' ? ' (mailbox does not exist)' : ' (could not tell)'}`);
+});
 
 program.command('reset-drafts').description('Discard unsent drafts (drafted/approved) so they can be re-drafted with the latest wording').action(() => {
   const leads = loadLeads();

@@ -81,3 +81,12 @@ After 7 days: `draft --followups`, review, `send --yes` (one follow-up per perso
 
 ## Responsible use
 Send one-to-one, honest, relevant emails, and respect opt-outs. Monid's terms prohibit spam and make you responsible for privacy and marketing-law compliance. Do not email people with no plausible link to hiring for these roles.
+
+## Free mailbox check
+
+`enrich` and `find` first try to guess each person's address (`first.last@`, `flast@`, ...) and ask the company's mail server whether the mailbox exists, without sending anything. Only addresses the server confirms (and that are not catch-all domains) are kept, marked `verified`. Paid lookups run afterwards for the rest.
+
+- Needs outbound port 25: test with `nc -vz -w 5 gmail-smtp-in.l.google.com 25`. Works from many home networks, not from most clouds.
+- Try one address: `npm run outreach -- check someone@company.com`
+- Skip it with `GUESS_EMAILS=false`.
+- Limits: catch-all and unreachable servers return no answer and are skipped. A small share of "valid" results can still bounce.

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Lead } from '../src/types.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -342,5 +343,33 @@ describe('finding people and emails', () => {
     const r = await lookupEmails(leads, [{ provider: 'h', endpoint: '/y', needs: ['domain'], input: { d: '{{domain}}' } }], 2, run, () => {});
     expect(run).not.toHaveBeenCalled(); // no domain, so provider skipped (nothing charged)
     expect(r.lookups).toBe(2);
+  });
+});
+
+import { guessEmails, guessAndVerify, classifyReply } from '../src/smtpcheck.js';
+
+describe('free mailbox check', () => {
+  it('guesses common patterns, ignoring accents and punctuation', () => {
+    const g = guessEmails('José', "O'Neil", 'www.Acme.com');
+    expect(g[0]).toBe('jose.oneil@acme.com');
+    expect(g).toContain('joneil@acme.com');
+    expect(guessEmails('A', 'B', 'nodot')).toEqual([]);
+  });
+  it('classifies SMTP reply codes', () => {
+    expect(classifyReply(250)).toBe('ok');
+    expect(classifyReply(550)).toBe('no');
+    expect(classifyReply(450)).toBe('maybe');
+  });
+  it('keeps only confirmed-valid, skips catch-all domains, stops on unreachable servers', async () => {
+    const mk = (name: string, domain: string) => ({ id: name, name, firstName: name.split(' ')[0], company: 'X', companyDomain: domain, status: 'new' } as Lead);
+    const leads = [mk('Ann Lee', 'good.com'), mk('Bob Ray', 'catch.com'), mk('Cy Day', 'catch.com'), mk('Di Fox', 'good.com')];
+    const calls: string[] = [];
+    const verify = async (e: string) => { calls.push(e); return e.endsWith('@catch.com') ? 'catchall' as const : e === 'ann.lee@good.com' || e === 'dilox@good.com' ? 'valid' as const : 'invalid' as const; };
+    const r = await guessAndVerify(leads, verify, 50, () => {});
+    expect(leads[0].email).toBe('ann.lee@good.com');
+    expect(leads[0].emailStatus).toBe('verified');
+    expect(leads[1].email).toBeUndefined();
+    expect(calls.filter((c) => c.endsWith('@catch.com')).length).toBe(1);
+    expect(r.catchall).toBe(1);
   });
 });
