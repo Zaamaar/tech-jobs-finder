@@ -49,19 +49,85 @@
       "ask": "would you be open to a short chat about whether your IT or service desk team hires remotely, or could you point me to the right person?",
       "also": 9,
       "intro": "I'm an early-career cloud and IT support engineer based in Lagos, Nigeria, with hands-on Linux, DNS and access troubleshooting.",
-      "intent": "a remote entry-level IT support or cloud support role, and I'm open to contract or employer-of-record arrangements"
+      "intent": "a remote entry-level IT support or cloud support role, and I'm open to contract or employer-of-record arrangements",
+      "pairs": [
+        [
+          8,
+          9
+        ],
+        [
+          5,
+          8
+        ],
+        [
+          7,
+          6
+        ],
+        [
+          2,
+          9
+        ],
+        [
+          4,
+          5
+        ]
+      ]
     },
     "cloud-devops": {
       "highlight": 0,
       "ask": "do you know whether your team has junior cloud or DevOps openings suitable for remote contractors, or who I should speak to?",
       "also": 10,
       "intro": "I'm an early-career cloud and DevOps engineer based in Lagos, Nigeria, with hands-on CI/CD, Docker and Ansible experience.",
-      "intent": "a remote junior DevOps or cloud engineering role, and I'm open to contract or employer-of-record arrangements"
+      "intent": "a remote junior DevOps or cloud engineering role, and I'm open to contract or employer-of-record arrangements",
+      "pairs": [
+        [
+          0,
+          10
+        ],
+        [
+          1,
+          3
+        ],
+        [
+          2,
+          10
+        ],
+        [
+          4,
+          0
+        ],
+        [
+          0,
+          1
+        ]
+      ]
     },
     "recruiter": {
       "highlight": 0,
       "ask": "if you have any entry-level IT, cloud support or DevOps openings suitable for remote contractors, I'd appreciate hearing about them, or being pointed to the right person.",
-      "also": 6
+      "also": 6,
+      "pairs": [
+        [
+          0,
+          6
+        ],
+        [
+          3,
+          6
+        ],
+        [
+          2,
+          6
+        ],
+        [
+          1,
+          6
+        ],
+        [
+          4,
+          6
+        ]
+      ]
     }
   },
   "handles": {

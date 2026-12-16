@@ -57,5 +57,5 @@ export interface Profile {
   /** True, specific proof points. The drafter may use at most one per email. */
   highlights: string[];
   /** Per-segment proof point choice (index into highlights) and framing. */
-  angles: Record<Segment, { highlight: number; also?: number; ask: string; intro?: string; intent?: string }>;
+  angles: Record<Segment, { highlight: number; also?: number; pairs?: number[][]; ask: string; intro?: string; intent?: string }>;
 }

@@ -22,10 +22,22 @@ export function assemble(core: string, lead: Lead, profile: Profile, kind: Kind 
 
 const roleOf = (lead: Lead) => (lead.title ? `As ${lead.title.replace(/^(the|a)\s+/i, '')}${lead.company ? ` at ${lead.company}` : ''}` : lead.company ? `At ${lead.company}` : 'In your role');
 
+/** Rotate proof-point pairs across people (stable per lead) so recipients don't all get the same pitch. */
+export function pickProofs(lead: Lead, profile: Profile): [number, number | undefined] {
+  const angle = profile.angles[lead.segment];
+  const pairs = angle.pairs?.filter((x) => x.length) ?? [];
+  if (!pairs.length) return [angle.highlight, angle.also];
+  let h = 0;
+  for (const ch of lead.id || lead.name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const [a, b] = pairs[h % pairs.length];
+  return [a, b];
+}
+
 export function templateDraft(lead: Lead, profile: Profile): Draft {
   const angle = profile.angles[lead.segment];
-  const proof = profile.highlights[angle.highlight] ?? profile.highlights[0] ?? '';
-  const also = angle.also !== undefined ? profile.highlights[angle.also] : undefined;
+  const [pi, ai] = pickProofs(lead, profile);
+  const proof = profile.highlights[pi] ?? profile.highlights[0] ?? '';
+  const also = ai !== undefined ? profile.highlights[ai] : undefined;
   const ask = angle.ask.replaceAll('{company}', lead.company || 'your company');
   const core = `${angle.intro ?? profile.intro} I'm looking for ${angle.intent ?? profile.intent}.\n\n${proof ? `Amongst other things, ${proof}.${also ? ` On top of that, ${also}.` : ''}\n\n` : ''}${roleOf(lead)}, ${ask} ${CV_OFFER}`;
   const subject: Record<Segment, string> = {
@@ -102,7 +114,7 @@ export function buildPrompt(lead: Lead, profile: Profile) {
     '"subject": under 60 characters, specific and plain, no exclamation marks.',
   ].join('\n');
   const user = JSON.stringify({
-    candidate: { intro: angle.intro ?? profile.intro, intent: angle.intent ?? profile.intent, highlights: profile.highlights, preferredHighlightIndexes: [angle.highlight, angle.also ?? angle.highlight], certs: profile.certs },
+    candidate: { intro: angle.intro ?? profile.intro, intent: angle.intent ?? profile.intent, highlights: profile.highlights, preferredHighlightIndexes: pickProofs(lead, profile).map((x, i, arr) => x ?? arr[0]), certs: profile.certs },
     recipient: { firstName: lead.firstName, title: lead.title, company: lead.company, segment: lead.segment },
     suggestedAsk: angle.ask.replaceAll('{company}', lead.company || 'your company'),
   });

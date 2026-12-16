@@ -120,10 +120,7 @@ describe('first email format', () => {
   it('has no opt-out line and uses a real proof point, not "For context"', () => {
     const d = templateDraft(mk({ title: 'DevOps Manager' }), profile).body;
     expect(d).not.toMatch(/rather not hear|For context/i);
-    expect(d).toMatch(/Amongst other things, I built a CI\/CD pipeline on AWS/);
-    expect(d).toMatch(/On top of that, at Palette Labs I maintained Jenkins CI\/CD pipelines/);
-    expect(templateDraft(mk({ title: 'IT Support Manager' }), profile).body).toMatch(/Amongst other things, I diagnosed and fixed a DNS resolver failure/);
-    expect(templateDraft(mk({ title: 'Technical Recruiter' }), profile).body).toMatch(/On top of that, I've published ten technical write-ups on Medium/);
+    expect(d).toMatch(/Amongst other things, /);
     expect(d.split(/\n\s*\n/).length).toBeGreaterThanOrEqual(5); // greeting, intro, proof, ask, sign-off
   });
   it('tailors the ask to the recipient role', () => {
@@ -455,5 +452,23 @@ describe('giants filter', () => {
     expect(isGiant({ company: 'Whatever', companyDomain: 'mail.microsoft.com' })).toBe(true);
     expect(isGiant({ company: 'TBAuctions', companyDomain: 'tbauctions.com' })).toBe(false);
     expect(isGiant({ company: 'Visage Labs', companyDomain: 'visagelabs.io' })).toBe(false);
+  });
+});
+
+import { pickProofs } from '../src/draft.js';
+describe('proof rotation', () => {
+  it('is stable per lead but varies across people and segments', () => {
+    const leads = Array.from({ length: 30 }, (_, i) => mk({ name: `Person ${i}`, email: `p${i}@acme.com`, title: 'DevOps Manager' }));
+    expect(pickProofs(leads[0], profile)).toEqual(pickProofs(leads[0], profile));
+    const used = new Set(leads.map((l) => pickProofs(l, profile).join('-')));
+    expect(used.size).toBeGreaterThanOrEqual(4);
+    const bodies = new Set(leads.map((l) => templateDraft(l, profile).body.split('\n\n')[2]));
+    expect(bodies.size).toBeGreaterThanOrEqual(4);
+  });
+  it('never uses DevOps-only proofs for IT support people', () => {
+    const l = mk({ name: 'Zed Ray', email: 'z@acme.com', title: 'IT Support Manager' });
+    const [a, b] = pickProofs(l, profile);
+    expect([5, 8, 7, 2, 4]).toContain(a);
+    expect([9, 6, 8, 5]).toContain(b);
   });
 });
