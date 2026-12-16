@@ -99,7 +99,7 @@ describe('draft safety', () => {
   it('accepts a clean LLM draft', async () => {
     process.env.LLM_PROVIDER = 'gemini';
     const l = mk();
-    const body = `I'm an early-career cloud and IT support engineer based in Lagos, Nigeria, looking for a remote entry-level role in IT support. I'm open to contract work.\n\nRecently, I was handed a broken microservices app and containerised it with Docker.\n\nCould you point me to who hires for service desk roles at Acme? Happy to send my CV if that would be useful.`;
+    const body = `I'm an early-career cloud and IT support engineer based in Lagos, Nigeria, looking for a remote entry-level role in IT support. I'm open to contract work.\n\nAmongst other things, I was handed a broken microservices app and containerised it with Docker.\n\nCould you point me to who hires for service desk roles at Acme? Happy to send my CV if that would be useful.`;
     const r = await draftLead(l, profile, { useLlm: true, llm: async () => ({ subject: 'Remote IT support roles at Acme', body }) });
     expect(r.draft.source).toBe('llm');
     expect(r.draft.body.startsWith('Hi Jane,')).toBe(true);
@@ -120,9 +120,9 @@ describe('first email format', () => {
   it('has no opt-out line and uses a real proof point, not "For context"', () => {
     const d = templateDraft(mk({ title: 'DevOps Manager' }), profile).body;
     expect(d).not.toMatch(/rather not hear|For context/i);
-    expect(d).toMatch(/Recently, I built a CI\/CD pipeline on AWS/);
+    expect(d).toMatch(/Amongst other things, I built a CI\/CD pipeline on AWS/);
     expect(d).toMatch(/On top of that, at Palette Labs I maintained Jenkins CI\/CD pipelines/);
-    expect(templateDraft(mk({ title: 'IT Support Manager' }), profile).body).toMatch(/Recently, I diagnosed and fixed a DNS resolver failure/);
+    expect(templateDraft(mk({ title: 'IT Support Manager' }), profile).body).toMatch(/Amongst other things, I diagnosed and fixed a DNS resolver failure/);
     expect(templateDraft(mk({ title: 'Technical Recruiter' }), profile).body).toMatch(/On top of that, I've published ten technical write-ups on Medium/);
     expect(d.split(/\n\s*\n/).length).toBeGreaterThanOrEqual(5); // greeting, intro, proof, ask, sign-off
   });

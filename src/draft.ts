@@ -27,7 +27,7 @@ export function templateDraft(lead: Lead, profile: Profile): Draft {
   const proof = profile.highlights[angle.highlight] ?? profile.highlights[0] ?? '';
   const also = angle.also !== undefined ? profile.highlights[angle.also] : undefined;
   const ask = angle.ask.replaceAll('{company}', lead.company || 'your company');
-  const core = `${angle.intro ?? profile.intro} I'm looking for ${angle.intent ?? profile.intent}.\n\n${proof ? `Recently, ${proof}.${also ? ` On top of that, ${also}.` : ''}\n\n` : ''}${roleOf(lead)}, ${ask} ${CV_OFFER}`;
+  const core = `${angle.intro ?? profile.intro} I'm looking for ${angle.intent ?? profile.intent}.\n\n${proof ? `Amongst other things, ${proof}.${also ? ` On top of that, ${also}.` : ''}\n\n` : ''}${roleOf(lead)}, ${ask} ${CV_OFFER}`;
   const subject: Record<Segment, string> = {
     recruiter: `Entry-level remote IT/cloud roles${lead.company ? ` at ${lead.company}` : ''}`,
     'it-support': `Remote IT support roles${lead.company ? ` at ${lead.company}` : ''}: quick question`,
@@ -95,7 +95,7 @@ export function buildPrompt(lead: Lead, profile: Profile) {
     '- Exactly 3 short paragraphs of plain text, separated by a blank line (use \\n\\n), 80 to 115 words in total.',
     '- No greeting, no sign-off, no links, no emojis, no placeholders, no em dashes.',
     '- Paragraph 1: say who the candidate is (use candidate.intro) and that they are looking for candidate.intent. It must be clear the role is remote and that they are based in Nigeria.',
-    '- Paragraph 2: use the TWO proof points at candidate.highlights[preferredHighlightIndexes[0]] and [preferredHighlightIndexes[1]], naturally and concretely, for example starting "Recently, I ..." then "On top of that, ...". Keep the specifics (tools, what it does). Never write "For context" or "For example".',
+    '- Paragraph 2: use the TWO proof points at candidate.highlights[preferredHighlightIndexes[0]] and [preferredHighlightIndexes[1]], naturally and concretely, starting the paragraph with "Amongst other things, I ..." then "On top of that, ..." (never say "Recently"). Keep the specifics (tools, what it does). Never write "For context" or "For example".',
     '- Paragraph 3: one specific, low-pressure ask tailored to recipient.title and segment, then a short sentence offering to send the CV on request.',
     '- Use ONLY facts present in the JSON. Never invent experience, certifications, tools, or anything about the recipient or their company. Do not claim to have read their posts, site, or products. Do not flatter.',
     '- Never include any URL or link. Do not use the word "passionate". Do not say "I hope this email finds you well".',
