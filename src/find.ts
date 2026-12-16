@@ -113,7 +113,8 @@ export async function searchPeople(
 }
 
 /** Look up emails for leads that have none. Tries providers in order; a rate-limited provider is skipped for the rest of the run. */
-export async function lookupEmails(leads: Lead[], cfgs: EmailProviderCfg[], max: number, run: RunFn, log: (s: string) => void, paused: Record<string, number> = {}, now = Date.now(), direct?: DirectFind): Promise<{ lookups: number; found: number }> {
+export async function lookupEmails(leads: Lead[], cfgs: EmailProviderCfg[], max: number, run: RunFn, log: (s: string) => void, paused: Record<string, number> = {}, now = Date.now(), direct?: DirectFind, canSpend?: () => Promise<boolean>): Promise<{ lookups: number; found: number }> {
+  let paidOk = true; // false once the paid-lookup budget is used up (or is zero)
   let directOn = !!direct && (paused.hunter ?? 0) <= now;
   const keyOf = (c: EmailProviderCfg) => c.name ?? c.provider;
   const disabled = new Set<number>();
@@ -127,7 +128,7 @@ export async function lookupEmails(leads: Lead[], cfgs: EmailProviderCfg[], max:
   let found = 0;
   for (const l of leads) {
     if (l.email) continue;
-    if (lookups >= max || (disabled.size >= cfgs.length && !directOn)) break;
+    if (lookups >= max || ((disabled.size >= cfgs.length || !paidOk) && !directOn)) break;
     lookups++;
     if (directOn && direct) {
       try {
@@ -140,13 +141,14 @@ export async function lookupEmails(leads: Lead[], cfgs: EmailProviderCfg[], max:
       }
     }
     for (let i = 0; i < cfgs.length; i++) {
-      if (disabled.has(i)) continue;
+      if (disabled.has(i) || !paidOk) continue;
       const c = cfgs[i];
       if (directOn && c.provider === 'hunterio') continue; // already tried Hunter directly, free
       if (c.needs?.some((n) => (n === 'linkedin' ? !l.linkedin : !l.companyDomain))) continue;
       const handle = l.linkedin?.match(/linkedin\.com\/in\/([^/?#]+)/i)?.[1] ?? '';
       const vars = { name: l.name, first: l.firstName, last: l.name.split(/\s+/).slice(1).join(' '), company: l.company, linkedin: l.linkedin ?? '', domain: l.companyDomain ?? '', handle };
       const tpl = !l.linkedin && c.inputByName ? c.inputByName : c.input;
+      if (canSpend && !(await canSpend())) { paidOk = false; log('paid lookups stopped: budget used up (raise it with --budget <dollars>). Free Hunter credits are used first.'); break; }
       try {
         const res = await run(c.provider, c.endpoint, prune(fillTemplate(tpl, vars)));
         const r = findEmail(res?.output ?? res);

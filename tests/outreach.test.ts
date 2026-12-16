@@ -487,3 +487,24 @@ describe('role wording', () => {
     expect(bodies.every((b) => !/Amongst other things, at Palette/.test(b) && !/On top of that, at Palette/.test(b))).toBe(true);
   });
 });
+
+describe('paid lookup budget', () => {
+  it('never calls paid providers when the guard says no, still uses free direct lookups', async () => {
+    const leads = [mk({ name: 'A One', email: undefined }), mk({ name: 'B Two', email: undefined })].map((l, i) => ({ ...l, id: 'g' + i, email: undefined })) as Lead[];
+    const paid = vi.fn(async () => ({ output: { email: 'x@acme.com', score: 99 } }));
+    const direct = async (l: Lead) => (l.id === 'g0' ? { email: 'a@acme.com', score: 90, verified: false } : null);
+    const cfgs = [{ provider: 'p', endpoint: '/e', input: {} }] as any;
+    const r = await lookupEmails(leads, cfgs, 10, paid as any, () => {}, {}, Date.now(), direct, async () => false);
+    expect(paid).not.toHaveBeenCalled();
+    expect(r.found).toBe(1);
+    expect(leads[1].email).toBeUndefined();
+  });
+  it('spends until the guard stops it', async () => {
+    const leads = Array.from({ length: 4 }, (_, i) => ({ ...mk({ name: `P ${i}` }), id: 'h' + i, email: undefined })) as Lead[];
+    let allowed = 2;
+    const paid = vi.fn(async () => ({ output: { email: `e${Math.random()}@acme.com`, score: 99 } }));
+    const cfgs = [{ provider: 'p', endpoint: '/e', input: {} }] as any;
+    await lookupEmails(leads, cfgs, 10, paid as any, () => {}, {}, Date.now(), undefined, async () => allowed-- > 0);
+    expect(paid).toHaveBeenCalledTimes(2);
+  });
+});

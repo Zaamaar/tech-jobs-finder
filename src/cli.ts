@@ -59,7 +59,20 @@ program.command('probe').argument('[query...]', 'what to look for, e.g. "linkedi
   }
 });
 
-async function enrichStored(m: Monid, max: number): Promise<{ lookups: number; found: number; trusted: number }> {
+/** Paid-lookup guard: allows paid calls only while money spent since the first paid call is under the budget (default $0 = no paid lookups). */
+export function makeSpendGuard(m: Monid, budget: number): () => Promise<boolean> {
+  let start: number | undefined;
+  const bal = async () => Number((await m.balance().catch(() => ({})))?.balance?.value ?? NaN);
+  return async () => {
+    if (!(budget > 0)) return false;
+    const now = await bal();
+    if (Number.isNaN(now)) return false;
+    start ??= now;
+    return start - now < budget;
+  };
+}
+
+async function enrichStored(m: Monid, max: number, guard: () => Promise<boolean>): Promise<{ lookups: number; found: number; trusted: number }> {
   const cfg = loadMonidConfig();
   const providers = emailProviders(cfg);
   if (!providers.length) throw new Error('monid.config.json has no email provider (copy monid.config.example.json).');
@@ -75,7 +88,7 @@ async function enrichStored(m: Monid, max: number): Promise<{ lookups: number; f
     saveLeads(leads);
   }
   const paused = loadPaused();
-  const r = await lookupEmails(leads, providers, max, (p, e, i) => m.run(p, e, i), say, paused, Date.now(), settings.hunterKey ? makeHunterFinder(settings.hunterKey) : undefined);
+  const r = await lookupEmails(leads, providers, max, (p, e, i) => m.run(p, e, i), say, paused, Date.now(), settings.hunterKey ? makeHunterFinder(settings.hunterKey) : undefined, guard);
   const lookups = r.lookups;
   const found = r.found + freeFound;
   savePaused(paused);
@@ -92,6 +105,7 @@ program.command('find').description('Search Monid for people (saved even without
   .option('--per-search <n>', 'people per search call (about $0.001 each)', '10')
   .option('--max-search-calls <n>', 'cap on people-search calls this run', '8')
   .option('--max-email-lookups <n>', 'cap on leads to look up emails for this run', '20')
+  .option('--budget <usd>', 'max dollars for PAID email lookups this run (0 = only free Hunter credits)', '0')
   .option('--target <n>', 'stop once this many new usable emails are found (0 = run all searches)', '8')
   .action(async (o) => {
     const cfg = loadMonidConfig();
@@ -102,6 +116,7 @@ program.command('find').description('Search Monid for people (saved even without
     const regions: string[] = o.region ?? REGIONS;
     const target = +o.target;
     let offset = loadSearchOffset();
+    const guard = makeSpendGuard(m, +o.budget);
     let calls = 0, returned = 0, saved = 0, lookups = 0, found = 0, trusted = 0;
     while (calls < +o.maxSearchCalls && (+o.maxEmailLookups === 0 || lookups < +o.maxEmailLookups) && (target === 0 ? calls === 0 : trusted < target)) {
       const chunk = target === 0 ? +o.maxSearchCalls : Math.min(2, +o.maxSearchCalls - calls);
@@ -115,7 +130,7 @@ program.command('find').description('Search Monid for people (saved even without
       calls += plan.length;
       returned += r.returned;
       saved += upsertLeads(r.leads).added;
-      const e = +o.maxEmailLookups === 0 ? { lookups: 0, found: 0, trusted: 0 } : await enrichStored(m, +o.maxEmailLookups - lookups);
+      const e = +o.maxEmailLookups === 0 ? { lookups: 0, found: 0, trusted: 0 } : await enrichStored(m, +o.maxEmailLookups - lookups, guard);
       lookups += e.lookups; found += e.found; trusted += e.trusted;
       if (e.lookups === 0 && r.leads.length === 0) break;
     }
@@ -125,12 +140,13 @@ program.command('find').description('Search Monid for people (saved even without
   });
 
 program.command('enrich').description('Look up emails for saved leads that have none (no new searching)')
+  .option('--budget <usd>', 'max dollars for PAID lookups (0 = only free Hunter credits)', '0')
   .option('--max-email-lookups <n>', 'cap on leads to look up this run', '20')
   .action(async (o) => {
     const m = new Monid(settings.monidKey);
     say(`Monid balance before: ${await balanceLine(m)}`);
     if (settings.hunterKey) say(`Hunter credits: ${await hunterCredits(settings.hunterKey).catch((e) => (e as Error).message)}`);
-    const e = await enrichStored(m, +o.maxEmailLookups);
+    const e = await enrichStored(m, +o.maxEmailLookups, makeSpendGuard(m, +o.budget));
     say(`\nEmail lookups: ${e.lookups} leads tried, ${e.found} emails found, ${e.trusted} usable. Run again for more.`);
     say(`Monid balance after: ${await balanceLine(m)}`);
   });
