@@ -90,3 +90,11 @@ Off by default (`GUESS_EMAILS=true` to enable). Tested from a home connection: 0
 - Try one address: `npm run outreach -- check someone@company.com`
 - Skip it with `GUESS_EMAILS=false`.
 - Limits: catch-all and unreachable servers return no answer and are skipped. A small share of "valid" results can still bounce.
+
+## Free route when money runs out
+
+Paid lookups are off by default (`--budget <dollars>` turns them on up to a limit). Hunter's free API credits (about 50 a month) are used first.
+
+1. `npm run outreach -- export` writes saved leads with no email to `data/leads-need-email.csv`.
+2. Upload that CSV to the free web apps (Apollo, Prospeo, Snov.io, Skrapp, Hunter) and export results with an `email` column.
+3. `npm run outreach -- import results.csv` fills the emails into the matching leads (by LinkedIn URL or name + company).

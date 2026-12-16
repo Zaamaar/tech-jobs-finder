@@ -164,13 +164,45 @@ program.command('reset-drafts').description('Discard unsent drafts (drafted/appr
   say(`${n} drafts discarded. Now run: npm run outreach -- draft`);
 });
 
-program.command('import <csv>').description('Import contacts from CSV (columns: name,title,company,email,linkedin,location; extras ignored)').action((csv: string) => {
-  const rows = parseCsv(fs.readFileSync(csv, 'utf8'));
-  const leads = rows.map((r) => normalizeLead({ ...r, email_status: r.email_status ?? 'found' })).filter((l): l is Lead => !!l && !!l.email);
-  const { added, skipped } = upsertLeads(leads);
-  say(`${rows.length} rows → ${leads.length} usable (need name + email). Saved ${added} new, ${skipped} duplicates/suppressed.`);
-  say('Note: CSV emails are marked "found", not "verified". They are still sent unless you set REQUIRE_VERIFIED=true.');
-});
+const normLinkedin = (u?: string) => (u ?? '').toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
+const csvCell = (s: unknown) => { const v = String(s ?? ''); return /[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v; };
+
+program.command('export').description('Write saved leads that have no email to a CSV, to run through free email-finder web apps, then `import` the result')
+  .option('--out <file>', 'where to write', path.join(settings.dataDir, 'leads-need-email.csv'))
+  .action((o) => {
+    const rows = loadLeads().filter((l) => !l.email && l.status === 'new');
+    const header = ['name', 'first_name', 'last_name', 'title', 'company', 'domain', 'linkedin', 'location'];
+    const lines = rows.map((l) => [l.name, l.firstName, l.name.split(/\s+/).slice(1).join(' '), l.title, l.company, l.companyDomain, l.linkedin, l.location].map(csvCell).join(','));
+    fs.mkdirSync(path.dirname(o.out), { recursive: true });
+    fs.writeFileSync(o.out, [header.join(','), ...lines].join('\n') + '\n');
+    say(`${rows.length} leads without an email written to ${o.out}`);
+    say('Upload it to a free finder (Apollo, Prospeo, Snov.io, Skrapp, Hunter web app), export the result with an "email" column, then: npm run outreach -- import <file.csv>');
+  });
+
+program.command('import <csv>').description('Import contacts from CSV. Rows that match a saved lead (by LinkedIn or name + company) fill in its email; new rows are added')
+  .action((csv: string) => {
+    const rows = parseCsv(fs.readFileSync(csv, 'utf8'));
+    const leads = loadLeads();
+    const byLinkedin = new Map(leads.filter((l) => !l.email && l.linkedin).map((l) => [normLinkedin(l.linkedin), l]));
+    const byName = new Map(leads.filter((l) => !l.email).map((l) => [`${l.name}|${l.company}`.toLowerCase(), l]));
+    let filled = 0;
+    const fresh: Lead[] = [];
+    for (const r of rows) {
+      const n = normalizeLead({ ...r, email_status: r.email_status ?? 'found' });
+      if (!n?.email) continue;
+      const score = Number(r.score ?? r.confidence ?? r.email_score);
+      const target = byLinkedin.get(normLinkedin(n.linkedin)) ?? byName.get(`${n.name}|${n.company}`.toLowerCase());
+      if (target) {
+        target.email = n.email; target.emailStatus = n.emailStatus ?? 'found'; target.emailScore = Number.isFinite(score) && score > 0 ? score : 90;
+        byLinkedin.delete(normLinkedin(target.linkedin)); byName.delete(`${target.name}|${target.company}`.toLowerCase());
+        filled++;
+      } else { n.emailScore = Number.isFinite(score) && score > 0 ? score : 90; fresh.push(n); }
+    }
+    saveLeads(leads);
+    const { added, skipped } = upsertLeads(fresh);
+    say(`${rows.length} rows → ${filled} emails filled into saved leads, ${added} new contacts added, ${skipped} duplicates/suppressed.`);
+    say('Emails from CSV are treated as score 90 unless the file has a score/confidence column. Set REQUIRE_VERIFIED=true to send only verified ones.');
+  });
 
 program.command('draft').description('Write a personalized draft for every new lead')
   .option('--limit <n>', 'max drafts', '30').option('--template', 'skip the LLM, use built-in templates').option('--followups', 'draft follow-ups for emails sent 7+ days ago')
