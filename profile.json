@@ -40,8 +40,10 @@
     "I've published ten technical write-ups on Medium about the cloud systems I build, covering each problem I hit and how I fixed it",
     "I fixed an AWS permissions problem where I hit the cap on IAM policies per user, by consolidating them into one customer-managed policy, and wrote up the troubleshooting on Medium",
     "I diagnosed and fixed a DNS resolver failure that was blocking AWS CLI access in an automated deployment pipeline, and documented the investigation publicly",
-    "in my cloud engineer role at Palette Labs I moved hard-coded credentials into AWS Secrets Manager and HashiCorp Vault with least-privilege access, so nothing sensitive sat in code",
-    "at Palette Labs I maintained Jenkins CI/CD pipelines and used Ansible to standardise configuration, so environments could be rebuilt the same way every time"
+    "at Palette Labs, as a cloud engineer, I moved hard-coded credentials into AWS Secrets Manager and HashiCorp Vault with least-privilege access, so nothing sensitive sat in code",
+    "at Palette Labs I maintained Jenkins CI/CD pipelines and used Ansible to standardise configuration, so environments could be rebuilt the same way every time",
+    "I have hands-on experience administering and hardening Linux servers, and I use log analysis and root-cause analysis to find and fix problems",
+    "I set up monitoring and Slack alerting with CloudWatch, Prometheus and Grafana, so the team is alerted when something breaks"
   ],
   "angles": {
     "it-support": {
@@ -56,20 +58,24 @@
           9
         ],
         [
-          5,
+          11,
           8
         ],
         [
           7,
-          6
+          11
         ],
         [
-          2,
+          12,
           9
         ],
         [
-          4,
-          5
+          2,
+          12
+        ],
+        [
+          7,
+          6
         ]
       ]
     },
@@ -89,7 +95,7 @@
           3
         ],
         [
-          2,
+          3,
           10
         ],
         [

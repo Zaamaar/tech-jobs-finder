@@ -465,10 +465,25 @@ describe('proof rotation', () => {
     const bodies = new Set(leads.map((l) => templateDraft(l, profile).body.split('\n\n')[2]));
     expect(bodies.size).toBeGreaterThanOrEqual(4);
   });
-  it('never uses DevOps-only proofs for IT support people', () => {
-    const l = mk({ name: 'Zed Ray', email: 'z@acme.com', title: 'IT Support Manager' });
-    const [a, b] = pickProofs(l, profile);
-    expect([5, 8, 7, 2, 4]).toContain(a);
-    expect([9, 6, 8, 5]).toContain(b);
+  it('keeps IT support proofs IT-related and DevOps proofs DevOps-related', () => {
+    const itOk = new Set([8, 9, 11, 12, 7, 2, 6]);        // DNS, access/secrets, Linux, monitoring, IAM, alerting tool, write-ups
+    const devopsOk = new Set([0, 1, 3, 4, 10]);            // pipeline, blue/green, SwiftDeploy, platform, Jenkins/Ansible
+    for (let i = 0; i < 60; i++) {
+      const it = pickProofs(mk({ name: `It ${i}`, email: `i${i}@a.com`, title: 'IT Support Manager' }), profile);
+      expect(it.every((x) => x !== undefined && itOk.has(x))).toBe(true);
+      const dv = pickProofs(mk({ name: `Dv ${i}`, email: `d${i}@a.com`, title: 'DevOps Manager' }), profile);
+      expect(dv.every((x) => x !== undefined && devopsOk.has(x))).toBe(true);
+    }
+  });
+});
+
+import { isRoleProof } from '../src/draft.js';
+describe('role wording', () => {
+  it('introduces job-based proof as roles and project proof as things', () => {
+    expect(isRoleProof(profile.highlights[10])).toBe(true);
+    expect(isRoleProof(profile.highlights[0])).toBe(false);
+    const bodies = Array.from({ length: 40 }, (_, i) => templateDraft(mk({ name: `Dev ${i}`, email: `d${i}@a.com`, title: 'DevOps Manager' }), profile).body);
+    expect(bodies.some((b) => /Amongst other things, I built a CI\/CD pipeline[^\n]*And, amongst other roles, at Palette Labs/.test(b))).toBe(true);
+    expect(bodies.every((b) => !/Amongst other things, at Palette/.test(b) && !/On top of that, at Palette/.test(b))).toBe(true);
   });
 });
