@@ -101,3 +101,20 @@ export function parseCsv(text: string): Record<string, string>[] {
   const keys = head.map((h) => h.trim());
   return body.map((r) => Object.fromEntries(keys.map((k, i) => [k, (r[i] ?? '').trim()])));
 }
+
+/** Household-name giants: their recruiters are flooded and route cold email to a system, so replies are rare. */
+const GIANT_DOMAINS = [
+  'amazon.com', 'amazon.co.uk', 'microsoft.com', 'google.com', 'apple.com', 'meta.com', 'fb.com', 'ibm.com', 'oracle.com', 'salesforce.com',
+  'cisco.com', 'intel.com', 'sap.com', 'accenture.com', 'deloitte.com', 'pwc.com', 'kpmg.com', 'ey.com', 'capgemini.com', 'tcs.com',
+  'infosys.com', 'wipro.com', 'cognizant.com', 'hcltech.com', 'dell.com', 'dellteam.com', 'hp.com', 'hpe.com', 'vmware.com', 'adobe.com',
+  'mastercard.com', 'visa.com', 'stripe.com', 'paypal.com', 'jpmorgan.com', 'jpmchase.com', 'goldmansachs.com', 'siemens.com', 'bosch.com',
+  'nvidia.com', 'uber.com', 'netflix.com', 'linkedin.com', 'atlassian.com', 'shopify.com', 'booking.com', 'airbnb.com', 'spotify.com',
+  'bloomberg.net', 'bloomberg.com', 'citi.com', 'hsbc.com', 'barclays.com', 'ubs.com', 'sap.com', 'ericsson.com', 'nokia.com', 'vodafone.com',
+];
+const GIANT_NAMES = /^(amazon|aws|microsoft|google|alphabet|apple|meta|ibm|oracle|salesforce|cisco|intel|sap|accenture|deloitte|pwc|kpmg|ey|capgemini|tcs|tata consultancy|infosys|wipro|cognizant|hcl|dell|hp|hewlett|vmware|adobe|mastercard|visa|stripe|paypal|jpmorgan|goldman|siemens|bosch|nvidia|uber|netflix|linkedin|atlassian|shopify)\b/i;
+
+export function isGiant(l: Pick<Lead, 'company' | 'companyDomain'>): boolean {
+  const d = (l.companyDomain ?? '').toLowerCase();
+  if (d && GIANT_DOMAINS.some((g) => d === g || d.endsWith('.' + g))) return true;
+  return GIANT_NAMES.test((l.company ?? '').trim());
+}

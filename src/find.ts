@@ -1,6 +1,6 @@
 import { HunterError, type DirectFind } from './hunter.js';
 import { MonidError, extractItems, fillTemplate, findEmail } from './monid.js';
-import { isTechIndustry, normalizeLead } from './leads.js';
+import { isGiant, isTechIndustry, normalizeLead } from './leads.js';
 import { TITLES } from './queries.js';
 import type { Lead, Segment } from './types.js';
 
@@ -60,7 +60,7 @@ const SHORT_WAIT_SEC = 75;
 export async function searchPeople(
   providers: PeopleCfg[],
   plan: Search[],
-  opts: { perSearch: number; industryFilter: boolean },
+  opts: { perSearch: number; industryFilter: boolean; avoidGiants?: boolean },
   run: RunFn,
   log: (s: string) => void,
   paused: Record<string, number> = {},
@@ -82,10 +82,11 @@ export async function searchPeople(
         try {
           const res = await run(c.provider, c.endpoint, prune(fillTemplate(c.input, vars)));
           const all = extractItems(res).map((r) => normalizeLead(r, segment)).filter((l): l is Lead => !!l && !!l.company);
-          const kept = opts.industryFilter ? all.filter((l) => isTechIndustry(l.industry, l.segment)) : all;
+          const industryOk = opts.industryFilter ? all.filter((l) => isTechIndustry(l.industry, l.segment)) : all;
+          const kept = opts.avoidGiants ? industryOk.filter((l) => !isGiant(l)) : industryOk;
           for (const l of kept) l.location ??= region;
           returned += all.length;
-          log(`search ${n}: "${vars.query}" → ${all.length} people, ${kept.length} at tech/IT companies (${c.name ?? c.provider})`);
+          log(`search ${n}: "${vars.query}" → ${all.length} people, ${kept.length} kept: tech/IT${opts.avoidGiants ? ', not a giant' : ''} (${c.name ?? c.provider})`);
           found.push(...kept);
           done = true;
           break;

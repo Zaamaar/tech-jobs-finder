@@ -110,7 +110,7 @@ program.command('find').description('Search Monid for people (saved even without
       offset = plan[plan.length - 1].i + 1;
       saveSearchOffset(offset);
       const paused = loadPaused();
-      const r = await searchPeople(peopleProviders(cfg), plan, { perSearch: +o.perSearch, industryFilter: settings.industryFilter }, (p, e, i) => m.run(p, e, i), say, paused);
+      const r = await searchPeople(peopleProviders(cfg), plan, { perSearch: +o.perSearch, industryFilter: settings.industryFilter, avoidGiants: settings.avoidGiants }, (p, e, i) => m.run(p, e, i), say, paused);
       savePaused(paused);
       calls += plan.length;
       returned += r.returned;

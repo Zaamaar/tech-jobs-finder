@@ -446,3 +446,14 @@ describe('direct hunter', () => {
     expect(r.found).toBe(2);
   });
 });
+
+import { isGiant } from '../src/leads.js';
+describe('giants filter', () => {
+  it('flags household names by domain or name, keeps small firms', () => {
+    expect(isGiant({ company: 'Amazon Web Services (AWS)', companyDomain: 'aws.amazon.com' })).toBe(true);
+    expect(isGiant({ company: 'Mastercard', companyDomain: undefined })).toBe(true);
+    expect(isGiant({ company: 'Whatever', companyDomain: 'mail.microsoft.com' })).toBe(true);
+    expect(isGiant({ company: 'TBAuctions', companyDomain: 'tbauctions.com' })).toBe(false);
+    expect(isGiant({ company: 'Visage Labs', companyDomain: 'visagelabs.io' })).toBe(false);
+  });
+});

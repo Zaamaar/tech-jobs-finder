@@ -37,6 +37,9 @@ export const settings = {
   get industryFilter() {
     return (process.env.INDUSTRY_FILTER ?? 'true').toLowerCase() !== 'false';
   },
+  get avoidGiants() {
+    return (process.env.AVOID_GIANTS ?? 'true').toLowerCase() !== 'false';
+  },
   get requireVerified() {
     return (process.env.REQUIRE_VERIFIED ?? 'false').toLowerCase() === 'true';
   },

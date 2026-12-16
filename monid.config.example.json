@@ -5,7 +5,7 @@
     "provider": "fuseai",
     "endpoint": "/people/search",
     "input": {
-      "query": "{{title}} at technology or IT services companies in {{location}}",
+      "query": "{{title}} at small or mid-size technology or IT services companies (not large corporations) in {{location}}",
       "size": "{{limit}}"
     }
   },
@@ -44,7 +44,7 @@
       "provider": "outbound.dev",
       "endpoint": "/people/search",
       "input": {
-        "query": "{{title}} at technology or IT services companies in {{location}}",
+        "query": "{{title}} at small or mid-size technology or IT services companies (not large corporations) in {{location}}",
         "limit": "{{limit}}"
       }
     }
