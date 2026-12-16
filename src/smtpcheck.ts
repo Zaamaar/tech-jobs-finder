@@ -12,46 +12,61 @@ import type { Lead } from './types.js';
  */
 export type SmtpResult = 'valid' | 'invalid' | 'catchall' | 'unknown';
 export type SmtpVerify = (email: string) => Promise<SmtpResult>;
+export let lastSmtpNote = '';
 
 type Reply = { code: number; text: string };
 
-/** One SMTP conversation over a socket, reading multi-line replies. */
-function session(host: string, timeoutMs: number): Promise<{ send: (line: string) => Promise<Reply>; close: () => void; greeting: Reply }> {
+/** One SMTP conversation over a socket, reading multi-line replies. Every failure rejects the pending call (never hangs). */
+function session(host: string, timeoutMs: number, port = 25): Promise<{ send: (line: string) => Promise<Reply>; close: () => void; greeting: Reply }> {
   return new Promise((resolve, reject) => {
-    const sock = net.connect({ host, port: 25 });
+    const sock = net.connect({ host, port });
     let buf = '';
-    let waiter: ((r: Reply) => void) | null = null;
-    let failed: ((e: Error) => void) | null = reject;
-    const timer = setTimeout(() => fail(new Error('timeout')), timeoutMs);
-    const fail = (e: Error) => { sock.destroy(); failed?.(e); };
+    let pending: { res: (r: Reply) => void; rej: (e: Error) => void } | null = null;
+    let dead: Error | null = null;
+    let timer: NodeJS.Timeout | undefined;
+    const fail = (e: Error) => {
+      if (dead) return;
+      dead = e;
+      clearTimeout(timer);
+      sock.destroy();
+      pending?.rej(e);
+      pending = null;
+    };
+    const next = (): Promise<Reply> => new Promise<Reply>((res, rej) => {
+      if (dead) return rej(dead);
+      pending = { res, rej };
+      clearTimeout(timer);
+      timer = setTimeout(() => fail(new Error('timeout')), timeoutMs);
+      flush();
+    });
+    // a reply is complete at the first line shaped "250 text" (space after the code); extra data stays buffered
+    const flush = () => {
+      if (!pending) return;
+      const lines = buf.split(/\r?\n/);
+      const doneAt = lines.findIndex((ln) => /^\d{3}( |$)/.test(ln));
+      if (doneAt === -1) return;
+      const reply = { code: +lines[doneAt].slice(0, 3), text: lines.slice(0, doneAt + 1).join(' ') };
+      buf = lines.slice(doneAt + 1).join('\n');
+      clearTimeout(timer);
+      const p = pending; pending = null;
+      p.res(reply);
+    };
     sock.setEncoding('utf8');
     sock.on('error', fail);
-    sock.on('close', () => fail(new Error('closed')));
-    sock.on('data', (d: string) => {
-      buf += d;
-      const lines = buf.split(/\r?\n/);
-      // a reply is complete when a line looks like "250 text" (space after the code)
-      const doneAt = lines.findIndex((ln) => /^\d{3} /.test(ln) || /^\d{3}$/.test(ln));
-      if (doneAt === -1) return;
-      const last = lines[doneAt];
-      buf = lines.slice(doneAt + 1).join('\n');
-      const r = { code: +last.slice(0, 3), text: lines.slice(0, doneAt + 1).join(' ') };
-      const w = waiter; waiter = null;
-      w?.(r);
-    });
-    const read = () => new Promise<Reply>((res, rej) => { waiter = res; failed = rej; });
+    sock.on('close', () => fail(new Error('connection closed by server')));
+    sock.on('data', (d: string) => { buf += d; flush(); });
     sock.once('connect', async () => {
       try {
-        const greeting = await read();
-        clearTimeout(timer);
-        const t2 = () => setTimeout(() => fail(new Error('timeout')), timeoutMs);
+        const greeting = await next();
         resolve({
           greeting,
-          send: async (line) => { const t = t2(); sock.write(line + '\r\n'); try { return await read(); } finally { clearTimeout(t); } },
-          close: () => { try { sock.write('QUIT\r\n'); } catch { /* ignore */ } sock.destroy(); },
+          send: (line) => { if (dead) return Promise.reject(dead); sock.write(line + '\r\n'); return next(); },
+          close: () => { if (!dead) { try { sock.write('QUIT\r\n'); } catch { /* ignore */ } } clearTimeout(timer); sock.destroy(); },
         });
-      } catch (e) { fail(e as Error); }
+      } catch (e) { reject(e); }
     });
+    sock.once('error', reject); // connection refused / unreachable before connect
+    timer = setTimeout(() => { fail(new Error('connect timeout')); reject(new Error('connect timeout')); }, timeoutMs);
   });
 }
 
@@ -64,7 +79,7 @@ export function classifyReply(code: number): 'ok' | 'no' | 'maybe' {
 const domainCache = new Map<string, { mx: string[]; catchall?: boolean }>();
 
 /** Real verifier. Probes the address plus a random one on the same domain to detect catch-all servers. */
-export function makeSmtpVerifier(opts: { from: string; helo?: string; timeoutMs?: number } ): SmtpVerify {
+export function makeSmtpVerifier(opts: { from: string; helo?: string; timeoutMs?: number; port?: number; mx?: string } ): SmtpVerify {
   const timeoutMs = opts.timeoutMs ?? 12_000;
   const helo = opts.helo ?? 'mail.local';
   return async (email) => {
@@ -72,7 +87,8 @@ export function makeSmtpVerifier(opts: { from: string; helo?: string; timeoutMs?
     if (!domain) return 'unknown';
     let info = domainCache.get(domain);
     if (!info) {
-      try {
+      if (opts.mx) info = { mx: [opts.mx] };
+      else try {
         const mx = (await dns.resolveMx(domain)).sort((a, b) => a.priority - b.priority).map((m) => m.exchange);
         info = { mx };
       } catch { info = { mx: [] }; }
@@ -80,16 +96,16 @@ export function makeSmtpVerifier(opts: { from: string; helo?: string; timeoutMs?
     }
     if (!info.mx.length) return 'invalid'; // domain cannot receive mail
     let s;
-    try { s = await session(info.mx[0], timeoutMs); } catch { return 'unknown'; }
+    try { s = await session(info.mx[0], timeoutMs, opts.port); } catch (e) { lastSmtpNote = `${info.mx[0]}: ${(e as Error).message}`; return 'unknown'; }
     try {
-      if (s.greeting.code !== 220) return 'unknown';
+      if (s.greeting.code !== 220) { lastSmtpNote = `greeting: ${s.greeting.text.slice(0, 120)}`; return 'unknown'; }
       const ehlo = await s.send(`EHLO ${helo}`);
       if (ehlo.code !== 250) { const h = await s.send(`HELO ${helo}`); if (h.code !== 250) return 'unknown'; }
       const mf = await s.send(`MAIL FROM:<${opts.from}>`);
-      if (mf.code !== 250) return 'unknown';
+      if (mf.code !== 250) { lastSmtpNote = `MAIL FROM: ${mf.text.slice(0, 120)}`; return 'unknown'; }
       const rc = classifyReply((await s.send(`RCPT TO:<${email}>`)).code);
       if (rc === 'no') return 'invalid';
-      if (rc === 'maybe') return 'unknown';
+      if (rc === 'maybe') { lastSmtpNote = 'RCPT TO not clear (temporary or policy reply)'; return 'unknown'; }
       if (info.catchall === undefined) {
         const probe = `zz${Math.random().toString(36).slice(2, 10)}qx@${domain}`;
         await s.send('RSET');
@@ -97,7 +113,7 @@ export function makeSmtpVerifier(opts: { from: string; helo?: string; timeoutMs?
         info.catchall = classifyReply((await s.send(`RCPT TO:<${probe}>`)).code) === 'ok';
       }
       return info.catchall ? 'catchall' : 'valid';
-    } catch { return 'unknown'; } finally { s.close(); }
+    } catch (e) { lastSmtpNote = (e as Error).message; return 'unknown'; } finally { s.close(); }
   };
 }
 

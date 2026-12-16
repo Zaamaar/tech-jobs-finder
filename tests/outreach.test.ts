@@ -373,3 +373,31 @@ describe('free mailbox check', () => {
     expect(r.catchall).toBe(1);
   });
 });
+
+import net from 'node:net';
+import { makeSmtpVerifier } from '../src/smtpcheck.js';
+
+describe('smtp verifier against a fake server', () => {
+  const serve = (catchAll: boolean) => new Promise<net.Server>((res) => {
+    const srv = net.createServer((c) => {
+      c.write('220 fake ESMTP\r\n');
+      c.on('data', (d) => { for (const l of d.toString().split('\r\n').filter(Boolean)) {
+        if (/^EHLO/.test(l)) c.write('250-fake\r\n250 SIZE\r\n');
+        else if (/^(MAIL|RSET)/.test(l)) c.write('250 ok\r\n');
+        else if (/^RCPT/.test(l)) c.write(catchAll || l.includes('real') ? '250 ok\r\n' : '550 5.1.1 no such user\r\n');
+        else if (/^QUIT/.test(l)) c.end('221 bye\r\n'); } });
+    }).listen(0, '127.0.0.1', () => res(srv));
+  });
+  it('valid / invalid / catch-all / unreachable', async () => {
+    const a = await serve(false), b = await serve(true);
+    const port = (s: net.Server) => (s.address() as net.AddressInfo).port;
+    const v1 = makeSmtpVerifier({ from: 'a@b.co', mx: '127.0.0.1', port: port(a), timeoutMs: 2000 });
+    expect(await v1('real@one.test')).toBe('valid');
+    expect(await v1('ghost@two.test')).toBe('invalid');
+    const v2 = makeSmtpVerifier({ from: 'a@b.co', mx: '127.0.0.1', port: port(b), timeoutMs: 2000 });
+    expect(await v2('real@three.test')).toBe('catchall');
+    const v3 = makeSmtpVerifier({ from: 'a@b.co', mx: '127.0.0.1', port: 1, timeoutMs: 1000 });
+    expect(await v3('x@four.test')).toBe('unknown');
+    a.close(); b.close();
+  });
+});

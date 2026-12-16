@@ -8,7 +8,7 @@ import { ROOT, loadMonidConfig, loadProfile, settings } from './config.js';
 import { Monid } from './monid.js';
 import { emailProviders, lookupEmails, peopleProviders, planSearches, searchPeople } from './find.js';
 import { emailTrusted } from './leads.js';
-import { guessAndVerify, makeSmtpVerifier } from './smtpcheck.js';
+import { guessAndVerify, lastSmtpNote, makeSmtpVerifier } from './smtpcheck.js';
 import { normalizeLead, parseCsv } from './leads.js';
 import { draftLead, followUpDraft, validateDraft } from './draft.js';
 import { REGIONS, TITLES } from './queries.js';
@@ -134,7 +134,7 @@ program.command('enrich').description('Look up emails for saved leads that have 
 
 program.command('check <email>').description('Free mailbox check: does this address exist? (needs outbound port 25)').action(async (email: string) => {
   const r = await makeSmtpVerifier({ from: settings.gmailUser || 'check@example.com' })(email);
-  say(`${email}: ${r}${r === 'valid' ? ' (mailbox exists, domain is not catch-all)' : r === 'catchall' ? ' (server accepts anything, cannot tell)' : r === 'invalid' ? ' (mailbox does not exist)' : ' (could not tell)'}`);
+  say(`${email}: ${r}${r === 'valid' ? ' (mailbox exists, domain is not catch-all)' : r === 'catchall' ? ' (server accepts anything, cannot tell)' : r === 'invalid' ? ' (mailbox does not exist)' : ' (could not tell' + (lastSmtpNote ? ': ' + lastSmtpNote : '') + ')'}`);
 });
 
 program.command('reset-drafts').description('Discard unsent drafts (drafted/approved) so they can be re-drafted with the latest wording').action(() => {
