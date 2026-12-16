@@ -2,7 +2,7 @@ import nodemailer from 'nodemailer';
 import { settings } from './config.js';
 import { validateDraft } from './draft.js';
 import { emailTrusted } from './leads.js';
-import { isSuppressed, loadLeads, loadSendLog, loadSuppression, saveLeads, saveSendLog } from './store.js';
+import { isSuppressed, loadLeads, loadSendLog, loadSuppression, saveSendLog, updateLead } from './store.js';
 import type { Lead, Profile } from './types.js';
 
 function partsIn(tz: string, now: Date) {
@@ -87,7 +87,7 @@ export async function runSend(profile: Profile, opts: SendOptions): Promise<Send
       else { lead.sentAt = at; lead.status = 'sent'; lead.messageId = info.messageId; }
       sendLog.firstSendAt ??= at;
       sendLog.sends.push({ leadId: lead.id, at, to: lead.email, messageId: info.messageId, kind: isFollowUp ? 'followup' : 'first' });
-      saveLeads(leads);
+      updateLead(lead);
       saveSendLog(sendLog);
       summary.sent++;
       budget--;
@@ -96,7 +96,7 @@ export async function runSend(profile: Profile, opts: SendOptions): Promise<Send
       const err = e as { responseCode?: number; message: string };
       if (err.responseCode && err.responseCode >= 550 && err.responseCode < 560) {
         lead.status = 'bounced';
-        saveLeads(leads);
+        updateLead(lead);
         skip(`rejected by mail server: ${err.message}`);
         continue;
       }

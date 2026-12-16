@@ -29,6 +29,13 @@ export const leadId = (l: Pick<Lead, 'email' | 'linkedin' | 'name' | 'company'>)
   crypto.createHash('sha1').update(leadKey(l)).digest('hex').slice(0, 10);
 
 export const loadLeads = (): Lead[] => readJson<Lead[]>('leads.json', []);
+/** Save one lead without clobbering leads other commands added meanwhile (e.g. `find` during a long `send`). */
+export const updateLead = (lead: Lead): void => {
+  const all = loadLeads();
+  const i = all.findIndex((l) => l.id === lead.id);
+  if (i === -1) all.push(lead); else all[i] = lead;
+  saveLeads(all);
+};
 export const saveLeads = (leads: Lead[]): void => writeJson('leads.json', leads);
 
 export function loadSuppression(): string[] {

@@ -164,6 +164,18 @@ describe('send limits', () => {
     expect(transport.sendMail).not.toHaveBeenCalled();
     expect(loadLeads()[0].status).toBe('approved');
   });
+  it('does not wipe leads added by another command while a send is running', async () => {
+    saveLeads([approved({}), approved({ name: 'Bo Lee', email: 'bo@acme.com' })]);
+    let first = true;
+    const transport = { sendMail: vi.fn().mockImplementation(async () => {
+      if (first) { first = false; upsertLeads([mk({ name: 'New Person', email: 'new@fresh.com' })]); } // `find` runs mid-send
+      return { messageId: '<id@x>' };
+    }) };
+    await runSend(profile, { dryRun: false, now: wed, transport, sleep: async () => {} });
+    const all = loadLeads();
+    expect(all.map((l) => l.email)).toContain('new@fresh.com');
+    expect(all.filter((l) => l.status === 'sent')).toHaveLength(2);
+  });
   it('sends everyone approved (no per-company or daily limits), records it, never re-sends', async () => {
     saveLeads([approved({}), approved({ name: 'Bo Lee', email: 'bo@acme.com' }), approved({ name: 'Cy Fox', email: 'cy@acme.com' }), approved({ name: 'Di Ray', email: 'di@other.com', email_status: 'found' })]);
     const transport = { sendMail: vi.fn().mockResolvedValue({ messageId: '<id@x>' }) };
