@@ -31,26 +31,30 @@
     "Oracle Cloud Infrastructure 2025 Certified AI Foundations Associate"
   ],
   "highlights": [
-    "I fixed an AWS permissions problem where I hit the cap on IAM policies per user, by consolidating them into one customer-managed policy, and wrote up the troubleshooting on Medium",
-    "I added CloudWatch alarms and X-Ray tracing to an API on AWS ECS so it alerts me by email when something breaks, and wrote up a CodePipeline limitation I hit and how I fixed it",
-    "I built an AWS pipeline that tests, containerises and deploys my API to ECS on every push, with no manual console work",
-    "I built a Python tool that learns normal traffic on a Linux server, blocks abusive IPs with iptables and alerts Slack",
-    "I built a self-service Linux platform that creates isolated Docker environments on demand and removes them automatically",
-    "I tracked down a DNS resolver failure that was blocking AWS CLI access and documented the investigation publicly",
-    "I've published ten technical write-ups on Medium about the cloud systems I build, from a self-deploying AWS pipeline to a real-time traffic monitor"
+    "I built a CI/CD pipeline on AWS where every push to GitHub tests, builds, containerises and deploys my API to ECS Fargate behind a load balancer, with no manual console steps",
+    "I added CloudWatch alarms and X-Ray tracing to that API, and when I hit a limit in CodePipeline's ECS deploy action I replaced it with CodeDeploy blue/green deployments so releases are safer",
+    "through the HNG DevOps internship I built a real-time DDoS detection engine from scratch that learns normal traffic, blocks abusive IPs with iptables and alerts Slack",
+    "I built SwiftDeploy, a CLI that takes an API from nothing to a containerised production-style stack with a reverse proxy, health monitoring and zero-downtime mode switching",
+    "I built a self-service platform on a single Linux VM that creates isolated, temporary Docker environments on demand, with health monitoring, a REST API and a chaos-testing toggle",
+    "I was handed a broken microservices app, found and fixed what was wrong, containerised it with Docker and built its CI/CD pipeline with GitHub Actions",
+    "I've published ten technical write-ups on Medium about the cloud systems I build, covering each problem I hit and how I fixed it",
+    "I fixed an AWS permissions problem where I hit the cap on IAM policies per user, by consolidating them into one customer-managed policy, and wrote up the troubleshooting on Medium"
   ],
   "angles": {
     "it-support": {
-      "highlight": 0,
-      "ask": "would you be open to a short chat about whether your IT or service desk team hires remotely, or could you point me to the right person?"
+      "highlight": 5,
+      "ask": "would you be open to a short chat about whether your IT or service desk team hires remotely, or could you point me to the right person?",
+      "also": 6
     },
     "cloud-devops": {
-      "highlight": 1,
-      "ask": "do you know whether your team has junior cloud or DevOps openings suitable for remote contractors, or who I should speak to?"
+      "highlight": 0,
+      "ask": "do you know whether your team has junior cloud or DevOps openings suitable for remote contractors, or who I should speak to?",
+      "also": 1
     },
     "recruiter": {
-      "highlight": 6,
-      "ask": "if you have any entry-level IT, cloud support or DevOps openings suitable for remote contractors, I'd appreciate hearing about them, or being pointed to the right person."
+      "highlight": 0,
+      "ask": "if you have any entry-level IT, cloud support or DevOps openings suitable for remote contractors, I'd appreciate hearing about them, or being pointed to the right person.",
+      "also": 6
     }
   },
   "handles": {
