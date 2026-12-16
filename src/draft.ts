@@ -27,7 +27,7 @@ export function templateDraft(lead: Lead, profile: Profile): Draft {
   const proof = profile.highlights[angle.highlight] ?? profile.highlights[0] ?? '';
   const also = angle.also !== undefined ? profile.highlights[angle.also] : undefined;
   const ask = angle.ask.replaceAll('{company}', lead.company || 'your company');
-  const core = `${profile.intro} I'm looking for ${profile.intent}.\n\n${proof ? `Recently, ${proof}.${also ? ` On top of that, ${also}.` : ''}\n\n` : ''}${roleOf(lead)}, ${ask} ${CV_OFFER}`;
+  const core = `${angle.intro ?? profile.intro} I'm looking for ${angle.intent ?? profile.intent}.\n\n${proof ? `Recently, ${proof}.${also ? ` On top of that, ${also}.` : ''}\n\n` : ''}${roleOf(lead)}, ${ask} ${CV_OFFER}`;
   const subject: Record<Segment, string> = {
     recruiter: `Entry-level remote IT/cloud roles${lead.company ? ` at ${lead.company}` : ''}`,
     'it-support': `Remote IT support roles${lead.company ? ` at ${lead.company}` : ''}: quick question`,
@@ -102,7 +102,7 @@ export function buildPrompt(lead: Lead, profile: Profile) {
     '"subject": under 60 characters, specific and plain, no exclamation marks.',
   ].join('\n');
   const user = JSON.stringify({
-    candidate: { intro: profile.intro, intent: profile.intent, highlights: profile.highlights, preferredHighlightIndexes: [angle.highlight, angle.also ?? angle.highlight], certs: profile.certs },
+    candidate: { intro: angle.intro ?? profile.intro, intent: angle.intent ?? profile.intent, highlights: profile.highlights, preferredHighlightIndexes: [angle.highlight, angle.also ?? angle.highlight], certs: profile.certs },
     recipient: { firstName: lead.firstName, title: lead.title, company: lead.company, segment: lead.segment },
     suggestedAsk: angle.ask.replaceAll('{company}', lead.company || 'your company'),
   });

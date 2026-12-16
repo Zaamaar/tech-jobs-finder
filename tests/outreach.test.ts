@@ -121,8 +121,8 @@ describe('first email format', () => {
     const d = templateDraft(mk({ title: 'DevOps Manager' }), profile).body;
     expect(d).not.toMatch(/rather not hear|For context/i);
     expect(d).toMatch(/Recently, I built a CI\/CD pipeline on AWS/);
-    expect(d).toMatch(/On top of that, I added CloudWatch alarms and X-Ray tracing/);
-    expect(templateDraft(mk({ title: 'IT Support Manager' }), profile).body).toMatch(/Recently, I was handed a broken microservices app/);
+    expect(d).toMatch(/On top of that, at Palette Labs I maintained Jenkins CI\/CD pipelines/);
+    expect(templateDraft(mk({ title: 'IT Support Manager' }), profile).body).toMatch(/Recently, I diagnosed and fixed a DNS resolver failure/);
     expect(templateDraft(mk({ title: 'Technical Recruiter' }), profile).body).toMatch(/On top of that, I've published ten technical write-ups on Medium/);
     expect(d.split(/\n\s*\n/).length).toBeGreaterThanOrEqual(5); // greeting, intro, proof, ask, sign-off
   });

@@ -38,18 +38,25 @@
     "I built a self-service platform on a single Linux VM that creates isolated, temporary Docker environments on demand, with health monitoring, a REST API and a chaos-testing toggle",
     "I was handed a broken microservices app, found and fixed what was wrong, containerised it with Docker and built its CI/CD pipeline with GitHub Actions",
     "I've published ten technical write-ups on Medium about the cloud systems I build, covering each problem I hit and how I fixed it",
-    "I fixed an AWS permissions problem where I hit the cap on IAM policies per user, by consolidating them into one customer-managed policy, and wrote up the troubleshooting on Medium"
+    "I fixed an AWS permissions problem where I hit the cap on IAM policies per user, by consolidating them into one customer-managed policy, and wrote up the troubleshooting on Medium",
+    "I diagnosed and fixed a DNS resolver failure that was blocking AWS CLI access in an automated deployment pipeline, and documented the investigation publicly",
+    "in my cloud engineer role at Palette Labs I moved hard-coded credentials into AWS Secrets Manager and HashiCorp Vault with least-privilege access, so nothing sensitive sat in code",
+    "at Palette Labs I maintained Jenkins CI/CD pipelines and used Ansible to standardise configuration, so environments could be rebuilt the same way every time"
   ],
   "angles": {
     "it-support": {
-      "highlight": 5,
+      "highlight": 8,
       "ask": "would you be open to a short chat about whether your IT or service desk team hires remotely, or could you point me to the right person?",
-      "also": 6
+      "also": 9,
+      "intro": "I'm an early-career cloud and IT support engineer based in Lagos, Nigeria, with hands-on Linux, DNS and access troubleshooting.",
+      "intent": "a remote entry-level IT support or cloud support role, and I'm open to contract or employer-of-record arrangements"
     },
     "cloud-devops": {
       "highlight": 0,
       "ask": "do you know whether your team has junior cloud or DevOps openings suitable for remote contractors, or who I should speak to?",
-      "also": 1
+      "also": 10,
+      "intro": "I'm an early-career cloud and DevOps engineer based in Lagos, Nigeria, with hands-on CI/CD, Docker and Ansible experience.",
+      "intent": "a remote junior DevOps or cloud engineering role, and I'm open to contract or employer-of-record arrangements"
     },
     "recruiter": {
       "highlight": 0,
